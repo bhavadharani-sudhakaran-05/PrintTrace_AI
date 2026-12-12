@@ -1,0 +1,13 @@
+{
+  "name": "printtrace-ai",
+  "version": "1.0.0",
+  "description": "PrintTrace AI - AI-Powered Root Cause Investigation for Textile Printing Failures",
+  "scripts": {
+    "install:all": "npm --prefix backend install && npm --prefix frontend install",
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "start:backend": "npm --prefix backend start",
+    "build:frontend": "npm --prefix frontend run build",
+    "generate:samples": "node backend/scripts/generateSamples.js"
+  }
+}

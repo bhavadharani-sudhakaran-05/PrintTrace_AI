@@ -1,0 +1,32 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    background-color: #f3f4fa;
+    color: #1e293b;
+  }
+}
+
+.sidebar-fabric-bg {
+  background:
+    radial-gradient(circle at 20% 88%, rgba(115, 68, 236, 0.32), transparent 55%),
+    radial-gradient(circle at 80% 94%, rgba(56, 189, 248, 0.18), transparent 45%),
+    linear-gradient(180deg, #1b1941 0%, #19163a 65%, #110f2c 100%);
+}
+
+.hero-textile-bg {
+  background:
+    radial-gradient(circle at 85% 25%, rgba(167, 139, 250, 0.38), transparent 52%),
+    radial-gradient(circle at 60% 80%, rgba(124, 58, 237, 0.35), transparent 55%),
+    linear-gradient(115deg, #1f1b4d 0%, #372878 48%, #4c2d9c 100%);
+}
+
+/* Subtle textile weave pattern overlay */
+.textile-weave-overlay {
+  background-image:
+    repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.03) 0px, rgba(255, 255, 255, 0.03) 2px, transparent 2px, transparent 8px),
+    repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.025) 0px, rgba(255, 255, 255, 0.025) 2px, transparent 2px, transparent 8px);
+}

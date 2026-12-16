@@ -6,7 +6,12 @@ CREATE TABLE IF NOT EXISTS users (
     id SERIAL PRIMARY KEY,
     full_name VARCHAR(120) NOT NULL,
     email VARCHAR(160) UNIQUE NOT NULL,
-    password_hash TEXT NOT NULL,
+    password_hash TEXT NOT NULL DEFAULT '',
+    auth_provider VARCHAR(30) DEFAULT 'local',
+    email_verified BOOLEAN NOT NULL DEFAULT FALSE,
+    verification_code VARCHAR(12),
+    verification_expires_at TIMESTAMP WITH TIME ZONE,
+    avatar_url TEXT DEFAULT '',
     role VARCHAR(60) DEFAULT 'Quality Engineer',
     plant_name VARCHAR(120) DEFAULT 'Tiruppur Textile Unit A',
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()

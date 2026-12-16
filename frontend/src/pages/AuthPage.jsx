@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Mail,
   Lock,
@@ -12,31 +12,53 @@ import {
   Search,
   ShieldCheck,
   Loader2,
-  Building2
+  Building2,
+  KeyRound,
+  X,
+  AlertCircle
 } from 'lucide-react';
 import { api } from '../api/client';
 
-export default function AuthPage({ onAuthenticated }) {
-  const [mode, setMode] = useState('login'); // 'login' | 'register'
+export default function AuthPage({ onAuthenticated, initialError = '' }) {
+  const [mode, setMode] = useState('login'); // 'login' | 'register' | 'verify' | 'forgot'
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(initialError);
   const [infoMsg, setInfoMsg] = useState('');
+  const [providers, setProviders] = useState({
+    google: false,
+    github: false,
+    smtp: false,
+    googleCallbackUrl: 'http://localhost:5000/api/auth/google/callback',
+    githubCallbackUrl: 'http://localhost:5000/api/auth/github/callback'
+  });
+  const [oauthSetupModal, setOauthSetupModal] = useState(null); // 'Google' | 'GitHub' | null
 
-  // Login fields
-  const [email, setEmail] = useState('bhavadharani@printtrace.ai');
-  const [password, setPassword] = useState('PrintTrace@2025');
-
-  // Register fields
+  // Form fields (empty by default so real user credentials are entered)
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
-  const [plantName, setPlantName] = useState('Tiruppur Textile Unit A');
+  const [plantName, setPlantName] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [otpCode, setOtpCode] = useState('');
+  const [resetSent, setResetSent] = useState(false);
+  const [newPassword, setNewPassword] = useState('');
+
+  useEffect(() => {
+    api.getAuthProviders().then(setProviders).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (initialError) setError(initialError);
+  }, [initialError]);
 
   const switchMode = (nextMode) => {
     setMode(nextMode);
     setError('');
     setInfoMsg('');
+    setOtpCode('');
+    setResetSent(false);
   };
 
   const handleSubmit = async (e) => {
@@ -49,7 +71,7 @@ export default function AuthPage({ onAuthenticated }) {
       if (mode === 'login') {
         const res = await api.login({ email, password });
         onAuthenticated(res, rememberMe);
-      } else {
+      } else if (mode === 'register') {
         if (password !== confirmPassword) {
           throw new Error('Passwords do not match.');
         }
@@ -57,42 +79,81 @@ export default function AuthPage({ onAuthenticated }) {
           full_name: fullName,
           email,
           password,
-          plant_name: plantName
+          plant_name: plantName || 'Tiruppur Textile Unit A'
         });
+        if (res.requiresVerification) {
+          setMode('verify');
+          setInfoMsg(res.message || `Verification code sent to ${email}`);
+        } else {
+          onAuthenticated(res, rememberMe);
+        }
+      } else if (mode === 'verify') {
+        const res = await api.verifyEmail({ email, code: otpCode });
         onAuthenticated(res, rememberMe);
+      } else if (mode === 'forgot') {
+        if (!resetSent) {
+          const res = await api.forgotPassword(email);
+          setResetSent(true);
+          setInfoMsg(res.message);
+        } else {
+          const res = await api.resetPassword({
+            email,
+            code: otpCode,
+            newPassword
+          });
+          setMode('login');
+          setPassword('');
+          setInfoMsg(res.message);
+        }
       }
     } catch (err) {
+      if (err.message?.toLowerCase().includes('verify your email')) {
+        setMode('verify');
+      }
       setError(err.message);
     } finally {
       setLoading(false);
     }
   };
 
-  const handleOAuth = async (provider) => {
+  const handleOAuthClick = (providerName) => {
     setError('');
-    setLoading(true);
+    if (providerName === 'Google') {
+      if (providers.google) {
+        window.location.href = 'http://localhost:5000/api/auth/google';
+      } else {
+        setOauthSetupModal('Google');
+      }
+    } else if (providerName === 'GitHub') {
+      if (providers.github) {
+        window.location.href = 'http://localhost:5000/api/auth/github';
+      } else {
+        setOauthSetupModal('GitHub');
+      }
+    }
+  };
+
+  const handleResendOtp = async () => {
+    setError('');
+    setInfoMsg('');
     try {
-      const res = await api.oauthDemo(provider);
-      onAuthenticated(res, rememberMe);
+      const res = await api.resendCode(email);
+      setInfoMsg(res.message);
     } catch (err) {
       setError(err.message);
-    } finally {
-      setLoading(false);
     }
   };
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-[#EFEFFB] via-[#E8E6FA] to-[#DCD7F8] flex items-center justify-center p-4 sm:p-6">
       <div className="max-w-5xl w-full bg-white rounded-3xl shadow-[0_24px_70px_-15px_rgba(37,29,92,0.22)] border border-white/80 overflow-hidden grid grid-cols-1 lg:grid-cols-12">
-        {/* Left Showcase Panel matching uploaded reference */}
+        {/* Left Showcase Panel */}
         <div className="lg:col-span-6 relative bg-[#F4F3FC] p-7 sm:p-9 flex flex-col justify-between min-h-[540px] overflow-hidden">
-          {/* Textile Printing Machine & Fabric Rolls Background */}
           <img
             src="/images/auth-showcase.jpg"
             alt=""
             className="pointer-events-none absolute inset-0 w-full h-full object-cover object-right-bottom opacity-95"
           />
-          {/* Soft upper-left veil so dark navy headlines & feature bullets stay ultra-legible */}
           <div
             className="pointer-events-none absolute inset-0"
             style={{
@@ -102,7 +163,6 @@ export default function AuthPage({ onAuthenticated }) {
           />
 
           <div className="relative z-10 space-y-5">
-            {/* Brand Header */}
             <div className="flex items-center gap-3">
               <div className="shrink-0">
                 <svg width="52" height="44" viewBox="0 0 56 48" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -135,7 +195,6 @@ export default function AuthPage({ onAuthenticated }) {
               </div>
             </div>
 
-            {/* Headline */}
             <div className="pt-1">
               <h1 className="text-2xl sm:text-[27px] font-extrabold text-[#19163A] leading-tight">
                 AI-Powered Root Cause
@@ -149,10 +208,9 @@ export default function AuthPage({ onAuthenticated }) {
               </p>
             </div>
 
-            {/* 3 Feature Highlights */}
             <div className="space-y-3 pt-1">
               <div className="flex items-start gap-3">
-                <div className="w-8 h-8 rounded-full bg-[#ECE5FF] text-[#6D3AED] flex items-center justify-center shrink-0 shadow-xs">
+                <div className="w-8 h-8 rounded-full bg-[#ECE5FF] text-[#6D3AED] flex items-center justify-center shrink-0">
                   <Target className="w-4 h-4" />
                 </div>
                 <div>
@@ -162,7 +220,7 @@ export default function AuthPage({ onAuthenticated }) {
               </div>
 
               <div className="flex items-start gap-3">
-                <div className="w-8 h-8 rounded-full bg-[#ECE5FF] text-[#6D3AED] flex items-center justify-center shrink-0 shadow-xs">
+                <div className="w-8 h-8 rounded-full bg-[#ECE5FF] text-[#6D3AED] flex items-center justify-center shrink-0">
                   <Search className="w-4 h-4" />
                 </div>
                 <div>
@@ -172,7 +230,7 @@ export default function AuthPage({ onAuthenticated }) {
               </div>
 
               <div className="flex items-start gap-3">
-                <div className="w-8 h-8 rounded-full bg-[#ECE5FF] text-[#6D3AED] flex items-center justify-center shrink-0 shadow-xs">
+                <div className="w-8 h-8 rounded-full bg-[#ECE5FF] text-[#6D3AED] flex items-center justify-center shrink-0">
                   <ShieldCheck className="w-4 h-4" />
                 </div>
                 <div>
@@ -183,7 +241,6 @@ export default function AuthPage({ onAuthenticated }) {
             </div>
           </div>
 
-          {/* Bottom Tagline over rolled fabrics */}
           <div className="relative z-10 pt-10">
             <p className="text-sm font-medium italic text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.65)]">
               Smarter Textile Quality. A Better Tomorrow.
@@ -193,13 +250,13 @@ export default function AuthPage({ onAuthenticated }) {
 
         {/* Right Form Card */}
         <div className="lg:col-span-6 bg-white p-7 sm:p-10 flex flex-col justify-center">
-          {/* Login / Register Segmented Pill Toggle */}
+          {/* Login / Register Pill Toggle */}
           <div className="bg-[#F5F6FB] border border-slate-200/70 rounded-xl p-1 grid grid-cols-2 gap-1 mb-7">
             <button
               type="button"
               onClick={() => switchMode('login')}
               className={`py-2.5 rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition ${
-                mode === 'login'
+                mode === 'login' || mode === 'forgot'
                   ? 'bg-gradient-to-r from-[#6D3AED] to-[#8353F6] text-white shadow-md shadow-purple-500/25'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
@@ -211,7 +268,7 @@ export default function AuthPage({ onAuthenticated }) {
               type="button"
               onClick={() => switchMode('register')}
               className={`py-2.5 rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition ${
-                mode === 'register'
+                mode === 'register' || mode === 'verify'
                   ? 'bg-gradient-to-r from-[#6D3AED] to-[#8353F6] text-white shadow-md shadow-purple-500/25'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
@@ -223,18 +280,24 @@ export default function AuthPage({ onAuthenticated }) {
 
           <div className="text-center mb-6">
             <h2 className="text-2xl font-bold text-slate-800">
-              {mode === 'login' ? 'Welcome Back!' : 'Create Account'}
+              {mode === 'login' && 'Welcome Back!'}
+              {mode === 'register' && 'Create Account'}
+              {mode === 'verify' && 'Verify Your Email'}
+              {mode === 'forgot' && 'Reset Password'}
             </h2>
             <p className="text-xs text-slate-500 mt-1">
-              {mode === 'login' ? (
+              {mode === 'login' && (
                 <>
                   Sign in to continue to <span className="font-semibold text-[#6D3AED]">PrintTrace AI</span>
                 </>
-              ) : (
+              )}
+              {mode === 'register' && (
                 <>
-                  Register to start investigating with <span className="font-semibold text-[#6D3AED]">PrintTrace AI</span>
+                  Register with your real email to access <span className="font-semibold text-[#6D3AED]">PrintTrace AI</span>
                 </>
               )}
+              {mode === 'verify' && `Enter the 6-digit verification code sent to ${email}`}
+              {mode === 'forgot' && 'Recover your PrintTrace AI account via email code'}
             </p>
           </div>
 
@@ -258,44 +321,48 @@ export default function AuthPage({ onAuthenticated }) {
                     type="text"
                     value={plantName}
                     onChange={(e) => setPlantName(e.target.value)}
-                    placeholder="Factory / Plant name"
+                    placeholder="Factory / Plant name (optional)"
                     className="w-full pl-10 pr-4 py-2.5 text-xs bg-[#FAFBFD] border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500/30 focus:border-purple-400"
                   />
                 </div>
               </>
             )}
 
-            <div className="relative">
-              <Mail className="w-4 h-4 text-[#4338CA] absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="Enter your email address"
-                className="w-full pl-10 pr-4 py-2.5 text-xs bg-[#FAFBFD] border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500/30 focus:border-purple-400"
-              />
-            </div>
+            {mode !== 'verify' && (
+              <div className="relative">
+                <Mail className="w-4 h-4 text-[#4338CA] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="Enter your email address"
+                  className="w-full pl-10 pr-4 py-2.5 text-xs bg-[#FAFBFD] border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500/30 focus:border-purple-400"
+                />
+              </div>
+            )}
 
-            <div className="relative">
-              <Lock className="w-4 h-4 text-[#4338CA] absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                type={showPassword ? 'text' : 'password'}
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Enter your password"
-                className="w-full pl-10 pr-10 py-2.5 text-xs bg-[#FAFBFD] border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500/30 focus:border-purple-400"
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword((s) => !s)}
-                className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                aria-label="Toggle password visibility"
-              >
-                {showPassword ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
-              </button>
-            </div>
+            {(mode === 'login' || mode === 'register') && (
+              <div className="relative">
+                <Lock className="w-4 h-4 text-[#4338CA] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter your password"
+                  className="w-full pl-10 pr-10 py-2.5 text-xs bg-[#FAFBFD] border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500/30 focus:border-purple-400"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((s) => !s)}
+                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                  aria-label="Toggle password visibility"
+                >
+                  {showPassword ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                </button>
+              </div>
+            )}
 
             {mode === 'register' && (
               <div className="relative">
@@ -306,6 +373,35 @@ export default function AuthPage({ onAuthenticated }) {
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder="Confirm your password"
+                  className="w-full pl-10 pr-4 py-2.5 text-xs bg-[#FAFBFD] border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500/30 focus:border-purple-400"
+                />
+              </div>
+            )}
+
+            {(mode === 'verify' || (mode === 'forgot' && resetSent)) && (
+              <div className="relative">
+                <KeyRound className="w-4 h-4 text-[#4338CA] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  required
+                  maxLength={6}
+                  value={otpCode}
+                  onChange={(e) => setOtpCode(e.target.value)}
+                  placeholder="Enter 6-digit verification code"
+                  className="w-full pl-10 pr-4 py-2.5 text-xs tracking-widest font-semibold bg-[#FAFBFD] border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500/30 focus:border-purple-400"
+                />
+              </div>
+            )}
+
+            {mode === 'forgot' && resetSent && (
+              <div className="relative">
+                <Lock className="w-4 h-4 text-[#4338CA] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="password"
+                  required
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="Enter new password (min 6 chars)"
                   className="w-full pl-10 pr-4 py-2.5 text-xs bg-[#FAFBFD] border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500/30 focus:border-purple-400"
                 />
               </div>
@@ -324,11 +420,7 @@ export default function AuthPage({ onAuthenticated }) {
                 </label>
                 <button
                   type="button"
-                  onClick={() => {
-                    setEmail('bhavadharani@printtrace.ai');
-                    setPassword('PrintTrace@2025');
-                    setInfoMsg('Demo engineer credentials filled in.');
-                  }}
+                  onClick={() => switchMode('forgot')}
                   className="text-[#6D3AED] hover:underline font-medium"
                 >
                   Forgot Password?
@@ -337,8 +429,9 @@ export default function AuthPage({ onAuthenticated }) {
             )}
 
             {error && (
-              <div className="text-xs text-rose-600 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
-                {error}
+              <div className="text-xs text-rose-600 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{error}</span>
               </div>
             )}
             {infoMsg && (
@@ -356,11 +449,26 @@ export default function AuthPage({ onAuthenticated }) {
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
                 <>
-                  <span>{mode === 'login' ? 'Login' : 'Create Account'}</span>
+                  <span>
+                    {mode === 'login' && 'Login'}
+                    {mode === 'register' && 'Create Account'}
+                    {mode === 'verify' && 'Verify Email'}
+                    {mode === 'forgot' && (resetSent ? 'Update Password' : 'Send Reset Code')}
+                  </span>
                   <ArrowRight className="w-4 h-4" />
                 </>
               )}
             </button>
+
+            {mode === 'verify' && (
+              <button
+                type="button"
+                onClick={handleResendOtp}
+                className="w-full text-center text-xs text-[#6D3AED] font-medium hover:underline pt-1"
+              >
+                Resend verification code
+              </button>
+            )}
           </form>
 
           {/* Divider */}
@@ -373,11 +481,11 @@ export default function AuthPage({ onAuthenticated }) {
             </span>
           </div>
 
-          {/* Google / GitHub buttons */}
+          {/* Real Google & GitHub OAuth buttons */}
           <div className="grid grid-cols-2 gap-3">
             <button
               type="button"
-              onClick={() => handleOAuth('Google')}
+              onClick={() => handleOAuthClick('Google')}
               className="py-2.5 px-3 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 flex items-center justify-center gap-2 transition"
             >
               <svg className="w-4 h-4" viewBox="0 0 24 24">
@@ -391,7 +499,7 @@ export default function AuthPage({ onAuthenticated }) {
 
             <button
               type="button"
-              onClick={() => handleOAuth('GitHub')}
+              onClick={() => handleOAuthClick('GitHub')}
               className="py-2.5 px-3 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 flex items-center justify-center gap-2 transition"
             >
               <svg className="w-4 h-4 text-slate-800" fill="currentColor" viewBox="0 0 24 24">
@@ -429,6 +537,64 @@ export default function AuthPage({ onAuthenticated }) {
           </div>
         </div>
       </div>
+
+      {/* Real OAuth Configuration Modal (shown when OAuth keys are not yet added to backend/.env) */}
+      {oauthSetupModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-800">
+                Enable Real {oauthSetupModal} Sign-In
+              </h3>
+              <button
+                type="button"
+                onClick={() => setOauthSetupModal(null)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-600 leading-relaxed">
+              To sign in with your real {oauthSetupModal === 'Google' ? 'Google Gmail account' : 'GitHub account'}, add your OAuth App credentials in{' '}
+              <code className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-800 font-semibold">
+                backend/.env
+              </code>{' '}
+              and restart the backend server:
+            </p>
+
+            <div className="bg-slate-900 text-slate-100 rounded-xl p-3.5 text-[11px] font-mono space-y-1 overflow-x-auto">
+              {oauthSetupModal === 'Google' ? (
+                <>
+                  <div>GOOGLE_CLIENT_ID=your_google_client_id</div>
+                  <div>GOOGLE_CLIENT_SECRET=your_google_client_secret</div>
+                  <div>GOOGLE_REDIRECT_URI={providers.googleCallbackUrl}</div>
+                </>
+              ) : (
+                <>
+                  <div>GITHUB_CLIENT_ID=your_github_client_id</div>
+                  <div>GITHUB_CLIENT_SECRET=your_github_client_secret</div>
+                  <div>GITHUB_REDIRECT_URI={providers.githubCallbackUrl}</div>
+                </>
+              )}
+            </div>
+
+            <p className="text-[11px] text-slate-500 leading-relaxed">
+              {oauthSetupModal === 'Google'
+                ? 'In Google Cloud Console → APIs & Services → Credentials → Create OAuth Client ID (Web application), add the redirect URI above.'
+                : 'In GitHub → Settings → Developer settings → OAuth Apps → New OAuth App, set the Authorization callback URL above.'}
+            </p>
+
+            <button
+              type="button"
+              onClick={() => setOauthSetupModal(null)}
+              className="w-full py-2.5 rounded-xl bg-brand-purple hover:bg-brand-indigo text-white text-xs font-semibold transition"
+            >
+              Got it
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

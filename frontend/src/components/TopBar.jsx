@@ -7,6 +7,7 @@ export default function TopBar({
   onSearchSubmit,
   notifications = [],
   operatorName = 'Bhavadharani',
+  avatarUrl = '',
   onInspectNotification
 }) {
   const [notifOpen, setNotifOpen] = useState(false);
@@ -95,9 +96,17 @@ export default function TopBar({
 
         {/* User profile */}
         <div className="flex items-center gap-2.5 cursor-pointer pl-1">
-          <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#7344EC] to-[#5A32D6] text-white text-sm font-semibold flex items-center justify-center shadow-sm">
-            {initial}
-          </div>
+          {avatarUrl ? (
+            <img
+              src={avatarUrl}
+              alt={operatorName}
+              className="w-8 h-8 rounded-full object-cover shadow-sm border border-purple-200"
+            />
+          ) : (
+            <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#7344EC] to-[#5A32D6] text-white text-sm font-semibold flex items-center justify-center shadow-sm">
+              {initial}
+            </div>
+          )}
           <span className="text-sm font-medium text-slate-700 hidden sm:inline">
             {operatorName}
           </span>

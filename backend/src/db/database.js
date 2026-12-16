@@ -19,7 +19,12 @@ function initSchema() {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       full_name TEXT NOT NULL,
       email TEXT UNIQUE NOT NULL,
-      password_hash TEXT NOT NULL,
+      password_hash TEXT NOT NULL DEFAULT '',
+      auth_provider TEXT DEFAULT 'local',
+      email_verified INTEGER NOT NULL DEFAULT 0,
+      verification_code TEXT,
+      verification_expires_at TEXT,
+      avatar_url TEXT DEFAULT '',
       role TEXT DEFAULT 'Quality Engineer',
       plant_name TEXT DEFAULT 'Tiruppur Textile Unit A',
       created_at TEXT NOT NULL
@@ -541,18 +546,36 @@ function seedDatabase() {
   insertActivity.run(lastInspectionId - 2, 'root_cause', 'Root cause identified: Insufficient curing time (PT-1118)', new Date(now - 1 * day).toISOString());
 }
 
+function migrateUsersTable() {
+  const cols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
+  const additions = [
+    ['auth_provider', "TEXT DEFAULT 'local'"],
+    ['email_verified', 'INTEGER NOT NULL DEFAULT 1'],
+    ['verification_code', 'TEXT'],
+    ['verification_expires_at', 'TEXT'],
+    ['avatar_url', "TEXT DEFAULT ''"]
+  ];
+  for (const [name, def] of additions) {
+    if (!cols.includes(name)) {
+      db.exec(`ALTER TABLE users ADD COLUMN ${name} ${def}`);
+    }
+  }
+}
+
 function seedDefaultUser() {
   const userCount = db.prepare('SELECT COUNT(*) AS count FROM users').get();
   if (userCount.count === 0) {
     const salt = crypto.randomBytes(16).toString('hex');
     const hash = crypto.scryptSync('PrintTrace@2025', salt, 64).toString('hex');
     db.prepare(`
-      INSERT INTO users (full_name, email, password_hash, role, plant_name, created_at)
-      VALUES (?, ?, ?, ?, ?, ?)
+      INSERT INTO users (full_name, email, password_hash, auth_provider, email_verified, role, plant_name, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       'Bhavadharani',
       'bhavadharani@printtrace.ai',
       `${salt}:${hash}`,
+      'local',
+      1,
       'Lead Quality Engineer',
       'Tiruppur Textile Unit A',
       new Date().toISOString()
@@ -561,6 +584,7 @@ function seedDefaultUser() {
 }
 
 initSchema();
+migrateUsersTable();
 seedDefaultUser();
 seedDatabase();
 

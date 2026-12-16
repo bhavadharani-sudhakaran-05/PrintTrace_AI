@@ -14,6 +14,7 @@ const TOKEN_KEY = 'printtrace_token';
 
 export default function App() {
   const [authUser, setAuthUser] = useState(null);
+  const [authError, setAuthError] = useState('');
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [activeTab, setActiveTab] = useState('dashboard');
   const [dashboardData, setDashboardData] = useState(null);
@@ -32,8 +33,21 @@ export default function App() {
   };
 
   useEffect(() => {
+    // Handle real Google / GitHub OAuth callback query params
+    const urlParams = new URLSearchParams(window.location.search);
+    const oauthToken = urlParams.get('auth_token');
+    const oauthError = urlParams.get('auth_error');
+
+    if (oauthToken) {
+      localStorage.setItem(TOKEN_KEY, oauthToken);
+      window.history.replaceState({}, document.title, window.location.pathname);
+    } else if (oauthError) {
+      setAuthError(oauthError);
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+
     const savedToken =
-      localStorage.getItem(TOKEN_KEY) || sessionStorage.getItem(TOKEN_KEY);
+      oauthToken || localStorage.getItem(TOKEN_KEY) || sessionStorage.getItem(TOKEN_KEY);
 
     if (!savedToken) {
       setCheckingAuth(false);
@@ -68,6 +82,7 @@ export default function App() {
       sessionStorage.setItem(TOKEN_KEY, token);
       localStorage.removeItem(TOKEN_KEY);
     }
+    setAuthError('');
     setAuthUser(user);
     if (user?.full_name) setOperatorName(user.full_name);
     setActiveTab('dashboard');
@@ -140,7 +155,7 @@ export default function App() {
   }
 
   if (!authUser) {
-    return <AuthPage onAuthenticated={handleAuthenticated} />;
+    return <AuthPage onAuthenticated={handleAuthenticated} initialError={authError} />;
   }
 
   return (
@@ -158,6 +173,7 @@ export default function App() {
           onSearchSubmit={() => setActiveTab('history')}
           notifications={dashboardData?.notifications || []}
           operatorName={operatorName}
+          avatarUrl={authUser?.avatar_url}
           onInspectNotification={handleInspectBatchById}
         />
 

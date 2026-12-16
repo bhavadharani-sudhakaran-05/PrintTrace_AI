@@ -10,6 +10,7 @@ async function request(path, options = {}) {
 }
 
 export const api = {
+  getAuthProviders: () => request('/auth/providers'),
   login: (payload) =>
     request('/auth/login', {
       method: 'POST',
@@ -22,11 +23,29 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     }),
-  oauthDemo: (provider) =>
-    request('/auth/oauth-demo', {
+  verifyEmail: (payload) =>
+    request('/auth/verify-email', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ provider })
+      body: JSON.stringify(payload)
+    }),
+  resendCode: (email) =>
+    request('/auth/resend-code', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email })
+    }),
+  forgotPassword: (email) =>
+    request('/auth/forgot-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email })
+    }),
+  resetPassword: (payload) =>
+    request('/auth/reset-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
     }),
   getMe: (token) =>
     request('/auth/me', {

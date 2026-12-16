@@ -7,6 +7,7 @@ const path = require('path');
 // Initialize SQLite DB & seed data on startup
 require('./db/database');
 
+const { router: authRoutes } = require('./routes/auth');
 const dashboardRoutes = require('./routes/dashboard');
 const analyzeRoutes = require('./routes/analyze');
 const batchesRoutes = require('./routes/batches');
@@ -32,6 +33,7 @@ app.get('/api/health', (req, res) => {
   });
 });
 
+app.use('/api/auth', authRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/analyze', analyzeRoutes);
 app.use('/api/batches', batchesRoutes);

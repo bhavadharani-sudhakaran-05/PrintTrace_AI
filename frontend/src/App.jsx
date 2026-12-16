@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import Sidebar from './components/Sidebar';
 import TopBar from './components/TopBar';
 import BatchDetailModal from './components/BatchDetailModal';
+import AuthPage from './pages/AuthPage';
 import DashboardPage from './pages/DashboardPage';
 import NewAnalysisPage from './pages/NewAnalysisPage';
 import HistoryPage from './pages/HistoryPage';
@@ -9,7 +10,11 @@ import AnalyticsPage from './pages/AnalyticsPage';
 import SettingsPage from './pages/SettingsPage';
 import { api } from './api/client';
 
+const TOKEN_KEY = 'printtrace_token';
+
 export default function App() {
+  const [authUser, setAuthUser] = useState(null);
+  const [checkingAuth, setCheckingAuth] = useState(true);
   const [activeTab, setActiveTab] = useState('dashboard');
   const [dashboardData, setDashboardData] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -27,16 +32,54 @@ export default function App() {
   };
 
   useEffect(() => {
-    loadDashboard();
+    const savedToken =
+      localStorage.getItem(TOKEN_KEY) || sessionStorage.getItem(TOKEN_KEY);
+
+    if (!savedToken) {
+      setCheckingAuth(false);
+      return;
+    }
+
     api
-      .getSettings()
+      .getMe(savedToken)
       .then((res) => {
-        if (res.settings?.operatorName) {
-          setOperatorName(res.settings.operatorName);
+        setAuthUser(res.user);
+        if (res.user?.full_name) {
+          setOperatorName(res.user.full_name);
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        localStorage.removeItem(TOKEN_KEY);
+        sessionStorage.removeItem(TOKEN_KEY);
+      })
+      .finally(() => setCheckingAuth(false));
   }, []);
+
+  useEffect(() => {
+    if (!authUser) return;
+    loadDashboard();
+  }, [authUser]);
+
+  const handleAuthenticated = ({ token, user }, rememberMe) => {
+    if (rememberMe) {
+      localStorage.setItem(TOKEN_KEY, token);
+      sessionStorage.removeItem(TOKEN_KEY);
+    } else {
+      sessionStorage.setItem(TOKEN_KEY, token);
+      localStorage.removeItem(TOKEN_KEY);
+    }
+    setAuthUser(user);
+    if (user?.full_name) setOperatorName(user.full_name);
+    setActiveTab('dashboard');
+  };
+
+  const handleLogout = () => {
+    localStorage.removeItem(TOKEN_KEY);
+    sessionStorage.removeItem(TOKEN_KEY);
+    setAuthUser(null);
+    setSelectedBatch(null);
+    setActiveTab('dashboard');
+  };
 
   const handleAnalyzeFile = async (file) => {
     setIsAnalyzing(true);
@@ -88,15 +131,24 @@ export default function App() {
     }
   };
 
+  if (checkingAuth) {
+    return (
+      <div className="min-h-screen bg-[#ECEAF9] flex items-center justify-center text-sm font-medium text-slate-600">
+        Loading PrintTrace AI...
+      </div>
+    );
+  }
+
+  if (!authUser) {
+    return <AuthPage onAuthenticated={handleAuthenticated} />;
+  }
+
   return (
     <div className="min-h-screen flex bg-[#F3F4FA]">
       <Sidebar
         activeTab={activeTab}
         onSelectTab={setActiveTab}
-        onResetDemo={() => {
-          setActiveTab('dashboard');
-          loadDashboard();
-        }}
+        onResetDemo={handleLogout}
       />
 
       <div className="flex-1 flex flex-col min-w-0">

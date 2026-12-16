@@ -2,6 +2,16 @@
 -- Covers all 6 Modules: Batch Profiling, Defect Detection, Root Cause Investigation,
 -- Corrective Actions, Historical Defect Intelligence, and Quality Dashboard.
 
+CREATE TABLE IF NOT EXISTS users (
+    id SERIAL PRIMARY KEY,
+    full_name VARCHAR(120) NOT NULL,
+    email VARCHAR(160) UNIQUE NOT NULL,
+    password_hash TEXT NOT NULL,
+    role VARCHAR(60) DEFAULT 'Quality Engineer',
+    plant_name VARCHAR(120) DEFAULT 'Tiruppur Textile Unit A',
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
 CREATE TABLE IF NOT EXISTS production_batches (
     id SERIAL PRIMARY KEY,
     batch_code VARCHAR(32) UNIQUE NOT NULL,

@@ -10,6 +10,28 @@ async function request(path, options = {}) {
 }
 
 export const api = {
+  login: (payload) =>
+    request('/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    }),
+  register: (payload) =>
+    request('/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    }),
+  oauthDemo: (provider) =>
+    request('/auth/oauth-demo', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ provider })
+    }),
+  getMe: (token) =>
+    request('/auth/me', {
+      headers: { Authorization: `Bearer ${token}` }
+    }),
   getDashboard: () => request('/dashboard'),
   getBatches: (params = {}) => {
     const qs = new URLSearchParams(

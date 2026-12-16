@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { DatabaseSync } = require('node:sqlite');
 
 const dataDir = path.join(__dirname, '../../data');
@@ -13,6 +14,16 @@ const db = new DatabaseSync(dbPath);
 function initSchema() {
   db.exec(`
     PRAGMA foreign_keys = ON;
+
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      full_name TEXT NOT NULL,
+      email TEXT UNIQUE NOT NULL,
+      password_hash TEXT NOT NULL,
+      role TEXT DEFAULT 'Quality Engineer',
+      plant_name TEXT DEFAULT 'Tiruppur Textile Unit A',
+      created_at TEXT NOT NULL
+    );
 
     CREATE TABLE IF NOT EXISTS production_batches (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -530,7 +541,27 @@ function seedDatabase() {
   insertActivity.run(lastInspectionId - 2, 'root_cause', 'Root cause identified: Insufficient curing time (PT-1118)', new Date(now - 1 * day).toISOString());
 }
 
+function seedDefaultUser() {
+  const userCount = db.prepare('SELECT COUNT(*) AS count FROM users').get();
+  if (userCount.count === 0) {
+    const salt = crypto.randomBytes(16).toString('hex');
+    const hash = crypto.scryptSync('PrintTrace@2025', salt, 64).toString('hex');
+    db.prepare(`
+      INSERT INTO users (full_name, email, password_hash, role, plant_name, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(
+      'Bhavadharani',
+      'bhavadharani@printtrace.ai',
+      `${salt}:${hash}`,
+      'Lead Quality Engineer',
+      'Tiruppur Textile Unit A',
+      new Date().toISOString()
+    );
+  }
+}
+
 initSchema();
+seedDefaultUser();
 seedDatabase();
 
 module.exports = { db };

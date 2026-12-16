@@ -17,7 +17,15 @@ function parseInspectionRow(row) {
 
 router.get('/', (req, res) => {
   try {
-    const { search = '', defectType = 'All', status = 'All', inkType = 'All', onlyDefects = 'false', limit = '50' } = req.query;
+    const {
+      search = '',
+      defectType = 'All',
+      status = 'All',
+      inkType = 'All',
+      onlyDefects = 'false',
+      days = 'all',
+      limit = '50'
+    } = req.query;
 
     const conditions = [];
     const params = [];
@@ -41,6 +49,14 @@ router.get('/', (req, res) => {
     }
     if (onlyDefects === 'true') {
       conditions.push('di.defect_detected = 1');
+    }
+    if (days && days !== 'all') {
+      const numDays = Number(days);
+      if (Number.isFinite(numDays) && numDays > 0) {
+        const cutoffIso = new Date(Date.now() - numDays * 24 * 60 * 60 * 1000).toISOString();
+        conditions.push('di.analyzed_at >= ?');
+        params.push(cutoffIso);
+      }
     }
 
     const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';

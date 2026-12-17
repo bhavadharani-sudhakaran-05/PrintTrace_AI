@@ -66,13 +66,12 @@ def compute_sha256(path: Path) -> str:
 
 def compute_dhash(img: Image.Image, hash_size: int = 8) -> int:
     gray = img.convert("L").resize((hash_size + 1, hash_size), Image.Resampling.LANCZOS)
-    pixels = list(gray.getdata())
+    arr = np.asarray(gray, dtype=np.uint8)
     diff = 0
     bit = 0
     for row in range(hash_size):
-        row_start = row * (hash_size + 1)
         for col in range(hash_size):
-            if pixels[row_start + col] > pixels[row_start + col + 1]:
+            if int(arr[row, col]) > int(arr[row, col + 1]):
                 diff |= 1 << bit
             bit += 1
     return diff

@@ -39,7 +39,7 @@ def compute_sha256(path: Path) -> str:
 
 def compute_dhash(img: Image.Image, hash_size: int = 8) -> int:
     gray = img.convert("L").resize((hash_size + 1, hash_size), Image.Resampling.LANCZOS)
-    pixels = list(gray.getdata())
+    pixels = list(gray.tobytes())
     diff = 0
     bit = 0
     for row in range(hash_size):

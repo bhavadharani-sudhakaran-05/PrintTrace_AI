@@ -191,7 +191,12 @@ def train_pipeline(args: argparse.Namespace) -> int:
     models_dir = ai_root / "models"
 
     print("[Preflight] Running dataset validation & duplicate/leakage check...")
-    report = validate_dataset(dataset_root, annotations_csv, min_per_class=args.min_per_class)
+    report = validate_dataset(
+        dataset_root,
+        annotations_csv,
+        min_per_class=args.min_per_class,
+        require_complete_annotations=True,
+    )
     if not report["valid"]:
         print("[ABORTED] Dataset is not ready for MobileNetV3 training:")
         for err in report["errors"]:

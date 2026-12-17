@@ -1,0 +1,48 @@
+{
+  "generated_at": "2026-12-17T18:09:35.698123+00:00",
+  "dataset_root": "D:\\PrintTrace Ai\\ai-service\\datasets\\textile_defects",
+  "annotations_csv": "D:\\PrintTrace Ai\\ai-service\\datasets\\annotations.csv",
+  "min_images_per_class_required": 100,
+  "ready_for_training": false,
+  "blocking_reasons": [
+    "annotations.csv is missing (required for verified dataset completeness)",
+    "Missing classes (0 valid images): ['cracking', 'bleeding', 'fading', 'pinholes', 'uneven_coverage', 'normal']"
+  ],
+  "image_count_per_class": {
+    "cracking": 0,
+    "bleeding": 0,
+    "fading": 0,
+    "pinholes": 0,
+    "uneven_coverage": 0,
+    "normal": 0
+  },
+  "total_valid_images": 0,
+  "missing_classes": [
+    "cracking",
+    "bleeding",
+    "fading",
+    "pinholes",
+    "uneven_coverage",
+    "normal"
+  ],
+  "insufficient_classes": [],
+  "invalid_images_count": 0,
+  "invalid_images": [],
+  "duplicate_images": {
+    "exact_duplicates_count": 0,
+    "exact_duplicates": [],
+    "near_duplicates_count": 0,
+    "near_duplicates": []
+  },
+  "annotation_completeness": {
+    "annotations_file_present": false,
+    "total_csv_rows": 0,
+    "total_scanned_images": 0,
+    "annotated_images": 0,
+    "complete_metadata_images": 0,
+    "unannotated_images": [],
+    "incomplete_metadata_rows": [],
+    "orphan_csv_rows": [],
+    "completeness_pct": 0.0
+  }
+}

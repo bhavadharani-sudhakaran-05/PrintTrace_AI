@@ -1,12 +1,13 @@
 """
-Dataset Validation, Duplicate / Near-Duplicate Detection, and Leakage-Safe Splitter
+Dataset Validation, Image Quality & Annotation Completeness Audit,
+Duplicate / Near-Duplicate Detection, and Leakage-Safe Splitter
 for PrintTrace AI (6-Class MobileNetV3 Pipeline).
 
 Validates:
   - Supported image formats (.jpg, .jpeg, .png, .webp)
   - Six canonical defect classes (cracking, bleeding, fading, pinholes, uneven_coverage, normal)
-  - Image readability via Pillow and OpenCV + minimum resolution >= 128x128
-  - Optional annotations.csv schema & label consistency
+  - Image readability via Pillow and OpenCV + minimum resolution >= 224x224 + blur/blank check
+  - Annotation CSV schema, required metadata completeness, label consistency, and orphan rows
   - Exact SHA-256 duplicates and perceptual dHash near-duplicates (Hamming distance <= 4)
   - Batch-aware stratified Train/Val/Test split (70/15/15) preventing data leakage
 """
@@ -20,6 +21,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 import cv2
+import numpy as np
 from PIL import Image, UnidentifiedImageError
 
 VALID_CLASSES = (
@@ -41,8 +43,16 @@ REQUIRED_CSV_COLUMNS = [
     "image_source",
     "annotation_status",
 ]
+REQUIRED_METADATA_FIELDS = [
+    "fabric_type",
+    "printing_method",
+    "ink_type",
+    "production_batch_id",
+    "image_source",
+]
 ALLOWED_ANNOTATION_STATUSES = {"verified", "pending_review", "rejected"}
-MIN_IMAGE_DIM = 128
+MIN_IMAGE_DIM = 224
+MIN_LAPLACIAN_VARIANCE = 10.0
 NEAR_DUP_HAMMING_THRESHOLD = 4
 
 
@@ -101,6 +111,8 @@ def load_annotations_csv(csv_path: Path) -> Tuple[Dict[str, dict], List[str]]:
                 errors.append(f"CSV line {idx} ({fname}): invalid annotation_status '{status}'")
                 continue
 
+            missing_meta = [field for field in REQUIRED_METADATA_FIELDS if not (row.get(field) or "").strip()]
+
             rows_by_filename[fname] = {
                 "image_filename": fname,
                 "defect_class": cls,
@@ -110,6 +122,7 @@ def load_annotations_csv(csv_path: Path) -> Tuple[Dict[str, dict], List[str]]:
                 "production_batch_id": (row.get("production_batch_id") or "").strip(),
                 "image_source": (row.get("image_source") or "").strip(),
                 "annotation_status": status,
+                "missing_metadata_fields": missing_meta,
             }
 
     return rows_by_filename, errors
@@ -119,6 +132,7 @@ def validate_dataset(
     dataset_root: Path,
     annotations_csv: Optional[Path] = None,
     min_per_class: int = 20,
+    require_complete_annotations: bool = False,
 ) -> dict:
     rejection_log: List[dict] = []
     valid_records: List[dict] = []
@@ -127,31 +141,50 @@ def validate_dataset(
         return {
             "valid": False,
             "errors": [f"Dataset root does not exist: {dataset_root}"],
+            "total_valid_images": 0,
             "valid_records": [],
+            "rejected_count": 0,
             "rejected": [],
             "class_counts": {c: 0 for c in VALID_CLASSES},
             "missing_classes": list(VALID_CLASSES),
             "insufficient_classes": [],
             "exact_duplicates": [],
             "near_duplicates": [],
+            "annotation_completeness": {
+                "annotations_file_present": False,
+                "total_csv_rows": 0,
+                "annotated_images": 0,
+                "complete_metadata_images": 0,
+                "unannotated_images": [],
+                "incomplete_metadata_rows": [],
+                "orphan_csv_rows": [],
+                "completeness_pct": 0.0,
+            },
         }
 
-    # Check for unexpected class directories
     unexpected_dirs = [
         d.name for d in dataset_root.iterdir() if d.is_dir() and d.name not in VALID_CLASSES
     ]
     for u in unexpected_dirs:
         rejection_log.append({"file": u, "reason": f"Invalid class folder '{u}'"})
 
+    annotations_present = bool(annotations_csv and annotations_csv.exists())
     csv_annotations: Dict[str, dict] = {}
     csv_errors: List[str] = []
-    if annotations_csv and annotations_csv.exists():
+    if annotations_present and annotations_csv is not None:
         csv_annotations, csv_errors = load_annotations_csv(annotations_csv)
 
     seen_sha: Dict[str, str] = {}
     seen_dhashes: List[Tuple[int, str]] = []
     exact_duplicates: List[dict] = []
     near_duplicates: List[dict] = []
+
+    matched_csv_keys: set[str] = set()
+    unannotated_images: List[str] = []
+    incomplete_metadata_rows: List[dict] = []
+    annotated_image_count = 0
+    complete_metadata_count = 0
+    total_scanned_images = 0
 
     for cls in VALID_CLASSES:
         cls_dir = dataset_root / cls
@@ -171,9 +204,32 @@ def validate_dataset(
                 })
                 continue
 
-            # Check CSV label consistency if annotations.csv exists
-            meta = csv_annotations.get(file_path.name) or csv_annotations.get(rel_path)
-            if csv_annotations and meta:
+            total_scanned_images += 1
+
+            meta_key = None
+            if file_path.name in csv_annotations:
+                meta_key = file_path.name
+            elif rel_path in csv_annotations:
+                meta_key = rel_path
+            meta = csv_annotations.get(meta_key) if meta_key else None
+
+            if meta is not None and meta_key is not None:
+                matched_csv_keys.add(meta_key)
+                annotated_image_count += 1
+                if meta["missing_metadata_fields"]:
+                    incomplete_metadata_rows.append({
+                        "file": rel_path,
+                        "missing_fields": meta["missing_metadata_fields"],
+                    })
+                    if require_complete_annotations:
+                        rejection_log.append({
+                            "file": rel_path,
+                            "reason": f"Incomplete annotation metadata: missing {meta['missing_metadata_fields']}",
+                        })
+                        continue
+                else:
+                    complete_metadata_count += 1
+
                 if meta["annotation_status"] != "verified":
                     rejection_log.append({
                         "file": rel_path,
@@ -186,8 +242,16 @@ def validate_dataset(
                         "reason": f"Label mismatch: folder='{cls}' vs CSV='{meta['defect_class']}'",
                     })
                     continue
+            else:
+                unannotated_images.append(rel_path)
+                if require_complete_annotations:
+                    rejection_log.append({
+                        "file": rel_path,
+                        "reason": "Missing row in annotations.csv",
+                    })
+                    continue
 
-            # Verify Pillow + OpenCV decoding & image dimensions
+            # Verify Pillow + OpenCV decoding, minimum dimensions, and visual non-blank variance
             try:
                 with Image.open(file_path) as pil_img:
                     pil_img.verify()
@@ -209,6 +273,15 @@ def validate_dataset(
                 rejection_log.append({"file": rel_path, "reason": "Corrupted or unreadable image (OpenCV)"})
                 continue
 
+            gray = cv2.cvtColor(cv_img, cv2.COLOR_BGR2GRAY)
+            sharpness = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+            if sharpness < MIN_LAPLACIAN_VARIANCE and float(np.std(gray)) < 3.0:
+                rejection_log.append({
+                    "file": rel_path,
+                    "reason": "Blank or featureless image (near-zero pixel variance)",
+                })
+                continue
+
             sha = compute_sha256(file_path)
             if sha in seen_sha:
                 exact_duplicates.append({"file": rel_path, "duplicate_of": seen_sha[sha]})
@@ -219,7 +292,6 @@ def validate_dataset(
                 continue
             seen_sha[sha] = rel_path
 
-            # Near-duplicate detection via perceptual dHash Hamming distance
             near_match = None
             for prev_hash, prev_file in seen_dhashes:
                 if hamming_distance(dhash, prev_hash) <= NEAR_DUP_HAMMING_THRESHOLD:
@@ -245,6 +317,13 @@ def validate_dataset(
                 "sha256": sha,
             })
 
+    orphan_csv_rows = sorted(set(csv_annotations.keys()) - matched_csv_keys)
+    completeness_pct = (
+        round((complete_metadata_count / total_scanned_images) * 100.0, 1)
+        if total_scanned_images > 0
+        else 0.0
+    )
+
     class_counts = {c: 0 for c in VALID_CLASSES}
     for rec in valid_records:
         class_counts[rec["defect_class"]] += 1
@@ -253,6 +332,8 @@ def validate_dataset(
     insufficient_classes = [c for c, cnt in class_counts.items() if 0 < cnt < min_per_class]
 
     errors = list(csv_errors)
+    if require_complete_annotations and not annotations_present:
+        errors.append("annotations.csv is missing (required for verified dataset completeness)")
     if unexpected_dirs:
         errors.append(f"Unexpected folders in dataset root: {unexpected_dirs}")
     if missing_classes:
@@ -262,6 +343,8 @@ def validate_dataset(
             f"Classes below minimum {min_per_class} images: "
             + ", ".join(f"{c} ({class_counts[c]})" for c in insufficient_classes)
         )
+    if require_complete_annotations and orphan_csv_rows:
+        errors.append(f"Orphan annotations.csv rows with missing image files: {len(orphan_csv_rows)}")
 
     return {
         "valid": len(errors) == 0 and len(valid_records) > 0,
@@ -274,6 +357,17 @@ def validate_dataset(
         "near_duplicates": near_duplicates,
         "rejected_count": len(rejection_log),
         "rejected": rejection_log,
+        "annotation_completeness": {
+            "annotations_file_present": annotations_present,
+            "total_csv_rows": len(csv_annotations),
+            "total_scanned_images": total_scanned_images,
+            "annotated_images": annotated_image_count,
+            "complete_metadata_images": complete_metadata_count,
+            "unannotated_images": unannotated_images,
+            "incomplete_metadata_rows": incomplete_metadata_rows,
+            "orphan_csv_rows": orphan_csv_rows,
+            "completeness_pct": completeness_pct,
+        },
         "valid_records": valid_records,
     }
 

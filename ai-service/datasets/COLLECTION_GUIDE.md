@@ -1,19 +1,38 @@
-# PrintTrace AI — Dataset Collection Guide
+# PrintTrace AI — Dataset Collection Guide & Workflow
 
-This guide defines how to collect, photograph, and label **genuine textile-printing defect images** for the 6-class MobileNetV3 classifier under `ai-service/datasets/textile_defects/`.
+This guide defines how to collect, photograph, annotate, validate, and audit **genuine textile-printing defect images** for the 6-class MobileNetV3 classifier under `ai-service/datasets/textile_defects/`.
 
 ---
 
-## 1. General Photography & Quality Standards
+## 1. End-to-End Image Collection Workflow
 
-- **Supported Formats:** `.jpg`, `.jpeg`, `.png`, `.webp` (RGB 3-channel color images; grayscale, CMYK, or corrupted files are rejected by validation).
-- **Minimum Resolution:** `>= 224 × 224` px (recommended `640 × 480` to `1600 × 1200` px).
-- **Camera Framing:** Top-down perpendicular (`90°`) macro/close-up shot covering `5 cm × 5 cm` to `15 cm × 15 cm` of the printed fabric surface. Keep printed weave fibers in sharp focus.
-- **Lighting:** Consistent diffuse daylight or inspection-booth LED (`5000K–6500K`). Avoid harsh flash glare or heavy motion blur.
-- **No Synthetic / Duplicate Leakage:**
-  - Never place augmented copies (rotations, flips, brightness edits) into the raw class folders.
-  - Record `production_batch_id` for every photo so multiple photos from the same garment/batch stay in the same train, validation, or test split.
-- **Target Volume:** Minimum **150–300 raw unique images per class** (`900–1,800+` total) across multiple ink types (`Reactive`, `Plastisol`, `Water-Based`, `Discharge`, `Silicone`, `Pigment`) and fabric substrates (`Cotton`, `Polyester`, `Poly-Cotton Blend`, `Linen`).
+1. **Stage Raw Captures (`ai-service/datasets/raw/`)**
+   - Keep untouched original camera/factory imports organized by batch date inside `ai-service/datasets/raw/` so originals are always preserved.
+   - Recommended filename convention: `<batch_id>_<fabric>_<ink>_<seq>.jpg` (e.g. `PT1201_cotton_reactive_01.jpg`).
+2. **Quality & Format Screening**
+   - **Supported Formats:** `.jpg`, `.jpeg`, `.png`, `.webp` (RGB 3-channel images).
+   - **Minimum Resolution:** `>= 224 × 224` px (recommended `640 × 480` to `1600 × 1200` px).
+   - **Camera Framing:** Top-down perpendicular (`90°`) macro/close-up shot covering `5 cm × 5 cm` to `15 cm × 15 cm` of printed fabric.
+   - **Lighting:** Diffuse daylight or inspection-booth LED (`5000K–6500K`). Reject blurry, blank, or overexposed flash-glare photos.
+3. **Assign Genuine Ground-Truth Folder**
+   - Place each verified photo into exactly one of the six folders:
+     - `ai-service/datasets/textile_defects/cracking/`
+     - `ai-service/datasets/textile_defects/bleeding/`
+     - `ai-service/datasets/textile_defects/fading/`
+     - `ai-service/datasets/textile_defects/pinholes/`
+     - `ai-service/datasets/textile_defects/uneven_coverage/`
+     - `ai-service/datasets/textile_defects/normal/`
+   - **No Synthetic or Mismatched Labels:** Never generate synthetic defect images as real training samples, and never relabel weaving/loom flaws (`Broken Yarn`, `Needle Mark`, `Torn Hole`) as printing defects.
+4. **Complete Metadata (`ai-service/datasets/annotations.csv`)**
+   - Copy `ai-service/datasets/annotations_template.csv` to `ai-service/datasets/annotations.csv`.
+   - Record all 8 columns for every image (`image_filename, defect_class, fabric_type, printing_method, ink_type, production_batch_id, image_source, annotation_status`).
+   - Always record `production_batch_id` so multiple photos from the same production batch stay grouped in the same train, validation, or test split.
+5. **Run Readiness & Leakage-Safe Split Checks**
+   ```powershell
+   .\.venv\Scripts\python.exe scripts/dataset_readiness.py
+   .\.venv\Scripts\python.exe scripts/validate_and_split.py
+   ```
+   - Training (`train_mobilenetv3.py`) stays blocked until `READINESS_REPORT.json` reports `"ready_for_training": true`.
 
 ---
 
@@ -21,7 +40,7 @@ This guide defines how to collect, photograph, and label **genuine textile-print
 
 | Target Class | Folder | What MUST Be Visible | What to EXCLUDE (Do Not Confuse) |
 |---|---|---|---|
-| **1. Cracking** | `cracking/` | Fractured, split, or flaking cured ink film showing jagged fissures exposing the underlying fabric weave (especially after stretch or curing). | Raw loom *weft cracks* or torn fabric threads (those are substrate weaving defects, not print cracking). |
+| **1. Cracking** | `cracking/` | Fractured, split, or flaking cured ink film showing jagged fissures exposing the underlying fabric weave (especially after stretch or curing). | Raw loom *weft cracks* or torn fabric threads (substrate weaving defects, not print cracking). |
 | **2. Bleeding** | `bleeding/` | Dye or pigment wicking/migrating outward past the crisp printed edge into surrounding unprinted yarns, forming fuzzy halos or color fringes. | Random oil/grease/rust stains unrelated to printed ink edges. |
 | **3. Fading** | `fading/` | Dull, washed-out, scorched, or low-saturation print coloration compared to the intended design shade (often caused by over-curing or wash-fastness loss). | Uniformly light pastel designs that were intentionally printed as light shades (include reference batch metadata). |
 | **4. Pinholes** | `pinholes/` | Tiny circular un-inked voids/specks (`0.2 mm – 2 mm`) inside an otherwise solid printed ink layer (caused by air bubbles, lint, or mesh blockage). | Large physical fabric tears/holes punched through the textile (`FabriD` "Hole" class). |
@@ -30,13 +49,9 @@ This guide defines how to collect, photograph, and label **genuine textile-print
 
 ---
 
-## 3. Metadata & Annotation Workflow
+## 3. Target Volume & Splitting Policy
 
-1. Place raw verified images into the matching folder under `ai-service/datasets/textile_defects/<class>/`.
-2. Copy `ai-service/datasets/annotations_template.csv` to `ai-service/datasets/annotations.csv` and fill one row per image.
-3. Allowed `defect_class` values: `cracking`, `bleeding`, `fading`, `pinholes`, `uneven_coverage`, `normal`.
-4. Allowed `annotation_status` values: `verified`, `pending_review`, `rejected` (only `verified` rows are included in splits when `annotations.csv` is used).
-5. Run dataset validation & leakage-safe splitting before training:
-   ```powershell
-   .\.venv\Scripts\python.exe scripts/validate_and_split.py
-   ```
+- **Minimum Production Target:** **150–300 raw unique images per class** (`900–1,800+` total) across multiple ink types (`Reactive`, `Plastisol`, `Water-Based`, `Discharge`, `Silicone`, `Pigment`) and fabric substrates (`Cotton`, `Polyester`, `Poly-Cotton Blend`, `Linen`).
+- **Duplicate & Leakage Prevention:**
+  - Never place augmented copies (rotations, flips, crops) inside raw class folders.
+  - `validate_and_split.py` runs SHA-256 exact hash + perceptual `dHash` deduplication before generating `70% Train / 15% Validation / 15% Test` manifests grouped by `production_batch_id`.

@@ -69,8 +69,8 @@ class ManifestTextileDataset(Dataset):
     def __len__(self) -> int:
         return len(self.samples)
 
-    def __getitem__(self, idx: int):
-        img_path, label = self.samples[idx]
+    def __getitem__(self, index: int):
+        img_path, label = self.samples[index]
         img = preprocess_fabric_opencv(img_path)
         if self.transform:
             img = self.transform(img)

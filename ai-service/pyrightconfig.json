@@ -1,0 +1,10 @@
+{
+  "venvPath": ".",
+  "venv": ".venv",
+  "extraPaths": [
+    ".",
+    "scripts"
+  ],
+  "pythonVersion": "3.12",
+  "reportMissingImports": "warning"
+}

@@ -1,0 +1,362 @@
+"""
+Dataset Validation, Duplicate / Near-Duplicate Detection, and Leakage-Safe Splitter
+for PrintTrace AI (6-Class MobileNetV3 Pipeline).
+
+Validates:
+  - Supported image formats (.jpg, .jpeg, .png, .webp)
+  - Six canonical defect classes (cracking, bleeding, fading, pinholes, uneven_coverage, normal)
+  - Image readability via Pillow and OpenCV + minimum resolution >= 128x128
+  - Optional annotations.csv schema & label consistency
+  - Exact SHA-256 duplicates and perceptual dHash near-duplicates (Hamming distance <= 4)
+  - Batch-aware stratified Train/Val/Test split (70/15/15) preventing data leakage
+"""
+
+import csv
+import hashlib
+import json
+import random
+from collections import defaultdict
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+import cv2
+from PIL import Image, UnidentifiedImageError
+
+VALID_CLASSES = (
+    "cracking",
+    "bleeding",
+    "fading",
+    "pinholes",
+    "uneven_coverage",
+    "normal",
+)
+SUPPORTED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
+REQUIRED_CSV_COLUMNS = [
+    "image_filename",
+    "defect_class",
+    "fabric_type",
+    "printing_method",
+    "ink_type",
+    "production_batch_id",
+    "image_source",
+    "annotation_status",
+]
+ALLOWED_ANNOTATION_STATUSES = {"verified", "pending_review", "rejected"}
+MIN_IMAGE_DIM = 128
+NEAR_DUP_HAMMING_THRESHOLD = 4
+
+
+def compute_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def compute_dhash(img: Image.Image, hash_size: int = 8) -> int:
+    gray = img.convert("L").resize((hash_size + 1, hash_size), Image.Resampling.LANCZOS)
+    pixels = list(gray.getdata())
+    diff = 0
+    bit = 0
+    for row in range(hash_size):
+        row_start = row * (hash_size + 1)
+        for col in range(hash_size):
+            if pixels[row_start + col] > pixels[row_start + col + 1]:
+                diff |= 1 << bit
+            bit += 1
+    return diff
+
+
+def hamming_distance(h1: int, h2: int) -> int:
+    return (h1 ^ h2).bit_count()
+
+
+def load_annotations_csv(csv_path: Path) -> Tuple[Dict[str, dict], List[str]]:
+    errors: List[str] = []
+    rows_by_filename: Dict[str, dict] = {}
+    if not csv_path.exists():
+        return rows_by_filename, errors
+
+    with csv_path.open("r", encoding="utf-8-sig", newline="") as f:
+        reader = csv.DictReader(f)
+        if not reader.fieldnames or list(reader.fieldnames) != REQUIRED_CSV_COLUMNS:
+            errors.append(
+                f"annotations.csv header mismatch. Expected {REQUIRED_CSV_COLUMNS}, got {reader.fieldnames}"
+            )
+            return rows_by_filename, errors
+
+        for idx, row in enumerate(reader, start=2):
+            fname = (row.get("image_filename") or "").strip()
+            cls = (row.get("defect_class") or "").strip().lower()
+            status = (row.get("annotation_status") or "").strip().lower()
+
+            if not fname:
+                errors.append(f"CSV line {idx}: missing image_filename")
+                continue
+            if cls not in VALID_CLASSES:
+                errors.append(f"CSV line {idx} ({fname}): invalid defect_class '{cls}'")
+                continue
+            if status not in ALLOWED_ANNOTATION_STATUSES:
+                errors.append(f"CSV line {idx} ({fname}): invalid annotation_status '{status}'")
+                continue
+
+            rows_by_filename[fname] = {
+                "image_filename": fname,
+                "defect_class": cls,
+                "fabric_type": (row.get("fabric_type") or "").strip(),
+                "printing_method": (row.get("printing_method") or "").strip(),
+                "ink_type": (row.get("ink_type") or "").strip(),
+                "production_batch_id": (row.get("production_batch_id") or "").strip(),
+                "image_source": (row.get("image_source") or "").strip(),
+                "annotation_status": status,
+            }
+
+    return rows_by_filename, errors
+
+
+def validate_dataset(
+    dataset_root: Path,
+    annotations_csv: Optional[Path] = None,
+    min_per_class: int = 20,
+) -> dict:
+    rejection_log: List[dict] = []
+    valid_records: List[dict] = []
+
+    if not dataset_root.exists():
+        return {
+            "valid": False,
+            "errors": [f"Dataset root does not exist: {dataset_root}"],
+            "valid_records": [],
+            "rejected": [],
+            "class_counts": {c: 0 for c in VALID_CLASSES},
+            "missing_classes": list(VALID_CLASSES),
+            "insufficient_classes": [],
+            "exact_duplicates": [],
+            "near_duplicates": [],
+        }
+
+    # Check for unexpected class directories
+    unexpected_dirs = [
+        d.name for d in dataset_root.iterdir() if d.is_dir() and d.name not in VALID_CLASSES
+    ]
+    for u in unexpected_dirs:
+        rejection_log.append({"file": u, "reason": f"Invalid class folder '{u}'"})
+
+    csv_annotations: Dict[str, dict] = {}
+    csv_errors: List[str] = []
+    if annotations_csv and annotations_csv.exists():
+        csv_annotations, csv_errors = load_annotations_csv(annotations_csv)
+
+    seen_sha: Dict[str, str] = {}
+    seen_dhashes: List[Tuple[int, str]] = []
+    exact_duplicates: List[dict] = []
+    near_duplicates: List[dict] = []
+
+    for cls in VALID_CLASSES:
+        cls_dir = dataset_root / cls
+        if not cls_dir.exists():
+            continue
+
+        for file_path in sorted(cls_dir.rglob("*")):
+            if not file_path.is_file():
+                continue
+
+            rel_path = str(file_path.relative_to(dataset_root))
+            ext = file_path.suffix.lower()
+            if ext not in SUPPORTED_EXTENSIONS:
+                rejection_log.append({
+                    "file": rel_path,
+                    "reason": f"Unsupported format '{ext}'. Supported: {sorted(SUPPORTED_EXTENSIONS)}",
+                })
+                continue
+
+            # Check CSV label consistency if annotations.csv exists
+            meta = csv_annotations.get(file_path.name) or csv_annotations.get(rel_path)
+            if csv_annotations and meta:
+                if meta["annotation_status"] != "verified":
+                    rejection_log.append({
+                        "file": rel_path,
+                        "reason": f"Annotation status is '{meta['annotation_status']}' (requires 'verified')",
+                    })
+                    continue
+                if meta["defect_class"] != cls:
+                    rejection_log.append({
+                        "file": rel_path,
+                        "reason": f"Label mismatch: folder='{cls}' vs CSV='{meta['defect_class']}'",
+                    })
+                    continue
+
+            # Verify Pillow + OpenCV decoding & image dimensions
+            try:
+                with Image.open(file_path) as pil_img:
+                    pil_img.verify()
+                with Image.open(file_path) as pil_img:
+                    width, height = pil_img.size
+                    if width < MIN_IMAGE_DIM or height < MIN_IMAGE_DIM:
+                        rejection_log.append({
+                            "file": rel_path,
+                            "reason": f"Resolution {width}x{height} below minimum {MIN_IMAGE_DIM}x{MIN_IMAGE_DIM}",
+                        })
+                        continue
+                    dhash = compute_dhash(pil_img)
+            except (UnidentifiedImageError, OSError, ValueError) as exc:
+                rejection_log.append({"file": rel_path, "reason": f"Corrupted image (PIL): {exc}"})
+                continue
+
+            cv_img = cv2.imread(str(file_path), cv2.IMREAD_COLOR)
+            if cv_img is None or cv_img.size == 0:
+                rejection_log.append({"file": rel_path, "reason": "Corrupted or unreadable image (OpenCV)"})
+                continue
+
+            sha = compute_sha256(file_path)
+            if sha in seen_sha:
+                exact_duplicates.append({"file": rel_path, "duplicate_of": seen_sha[sha]})
+                rejection_log.append({
+                    "file": rel_path,
+                    "reason": f"Exact duplicate of {seen_sha[sha]}",
+                })
+                continue
+            seen_sha[sha] = rel_path
+
+            # Near-duplicate detection via perceptual dHash Hamming distance
+            near_match = None
+            for prev_hash, prev_file in seen_dhashes:
+                if hamming_distance(dhash, prev_hash) <= NEAR_DUP_HAMMING_THRESHOLD:
+                    near_match = prev_file
+                    break
+            if near_match is not None:
+                near_duplicates.append({"file": rel_path, "near_duplicate_of": near_match})
+                rejection_log.append({
+                    "file": rel_path,
+                    "reason": f"Near-duplicate of {near_match} (dHash distance <= {NEAR_DUP_HAMMING_THRESHOLD})",
+                })
+                continue
+            seen_dhashes.append((dhash, rel_path))
+
+            batch_id = (meta or {}).get("production_batch_id") or file_path.stem
+            valid_records.append({
+                "path": str(file_path),
+                "rel_path": rel_path,
+                "defect_class": cls,
+                "production_batch_id": batch_id,
+                "width": width,
+                "height": height,
+                "sha256": sha,
+            })
+
+    class_counts = {c: 0 for c in VALID_CLASSES}
+    for rec in valid_records:
+        class_counts[rec["defect_class"]] += 1
+
+    missing_classes = [c for c, cnt in class_counts.items() if cnt == 0]
+    insufficient_classes = [c for c, cnt in class_counts.items() if 0 < cnt < min_per_class]
+
+    errors = list(csv_errors)
+    if unexpected_dirs:
+        errors.append(f"Unexpected folders in dataset root: {unexpected_dirs}")
+    if missing_classes:
+        errors.append(f"Missing classes (0 valid images): {missing_classes}")
+    if insufficient_classes:
+        errors.append(
+            f"Classes below minimum {min_per_class} images: "
+            + ", ".join(f"{c} ({class_counts[c]})" for c in insufficient_classes)
+        )
+
+    return {
+        "valid": len(errors) == 0 and len(valid_records) > 0,
+        "errors": errors,
+        "total_valid_images": len(valid_records),
+        "class_counts": class_counts,
+        "missing_classes": missing_classes,
+        "insufficient_classes": insufficient_classes,
+        "exact_duplicates": exact_duplicates,
+        "near_duplicates": near_duplicates,
+        "rejected_count": len(rejection_log),
+        "rejected": rejection_log,
+        "valid_records": valid_records,
+    }
+
+
+def create_leakage_safe_splits(
+    valid_records: List[dict],
+    output_dir: Path,
+    train_ratio: float = 0.70,
+    val_ratio: float = 0.15,
+    seed: int = 42,
+) -> dict:
+    """
+    Splits deduplicated images into train / val / test grouped by (defect_class, production_batch_id)
+    so photos from the same production batch never leak across splits.
+    """
+    rng = random.Random(seed)
+    splits = {"train": [], "val": [], "test": []}
+
+    for cls in VALID_CLASSES:
+        cls_records = [r for r in valid_records if r["defect_class"] == cls]
+        batch_groups: Dict[str, List[dict]] = defaultdict(list)
+        for rec in cls_records:
+            batch_groups[rec["production_batch_id"]].append(rec)
+
+        grouped = list(batch_groups.values())
+        rng.shuffle(grouped)
+
+        total = len(cls_records)
+        train_target = max(1, int(round(total * train_ratio)))
+        val_target = max(1, int(round(total * val_ratio)))
+
+        train_cnt = 0
+        val_cnt = 0
+        for grp in grouped:
+            if train_cnt < train_target:
+                splits["train"].extend(grp)
+                train_cnt += len(grp)
+            elif val_cnt < val_target:
+                splits["val"].extend(grp)
+                val_cnt += len(grp)
+            else:
+                splits["test"].extend(grp)
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    summary = {"train": 0, "val": 0, "test": 0, "per_class": {c: {"train": 0, "val": 0, "test": 0} for c in VALID_CLASSES}}
+
+    for split_name, rows in splits.items():
+        summary[split_name] = len(rows)
+        manifest_path = output_dir / f"{split_name}_manifest.csv"
+        with manifest_path.open("w", encoding="utf-8", newline="") as f:
+            writer = csv.DictWriter(
+                f, fieldnames=["path", "rel_path", "defect_class", "production_batch_id", "sha256"]
+            )
+            writer.writeheader()
+            for r in rows:
+                summary["per_class"][r["defect_class"]][split_name] += 1
+                writer.writerow({
+                    "path": r["path"],
+                    "rel_path": r["rel_path"],
+                    "defect_class": r["defect_class"],
+                    "production_batch_id": r["production_batch_id"],
+                    "sha256": r["sha256"],
+                })
+
+    with (output_dir / "split_summary.json").open("w", encoding="utf-8") as f:
+        json.dump(summary, f, indent=2)
+
+    return summary
+
+
+if __name__ == "__main__":
+    base = Path(__file__).resolve().parents[1] / "datasets"
+    dataset_dir = base / "textile_defects"
+    annotations_file = base / "annotations.csv"
+    splits_dir = base / "splits"
+
+    report = validate_dataset(dataset_dir, annotations_file, min_per_class=20)
+    printable = {k: v for k, v in report.items() if k != "valid_records"}
+
+    if report["valid"]:
+        split_summary = create_leakage_safe_splits(report["valid_records"], splits_dir)
+        printable["split_summary"] = split_summary
+    else:
+        printable["split_summary"] = "SKIPPED: Dataset validation failed or classes are missing."
+
+    print(json.dumps(printable, indent=2))

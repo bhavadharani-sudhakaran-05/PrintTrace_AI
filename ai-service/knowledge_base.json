@@ -1,0 +1,154 @@
+{
+  "ink_operating_windows": {
+    "Reactive Ink": {
+      "temp_min_c": 165,
+      "temp_max_c": 178,
+      "curing_min_sec": 85,
+      "curing_max_sec": 120,
+      "pressure_min_bar": 2.1,
+      "pressure_max_bar": 2.9,
+      "viscosity_min_cp": 350,
+      "viscosity_max_cp": 600,
+      "preferred_fabrics": ["Cotton", "Organic Cotton", "Linen Blend", "Viscose"],
+      "incompatible_fabrics": ["Polyester"]
+    },
+    "Plastisol Ink": {
+      "temp_min_c": 165,
+      "temp_max_c": 175,
+      "curing_min_sec": 80,
+      "curing_max_sec": 115,
+      "pressure_min_bar": 2.1,
+      "pressure_max_bar": 2.9,
+      "viscosity_min_cp": 550,
+      "viscosity_max_cp": 950,
+      "preferred_fabrics": ["Cotton", "Polyester-Cotton Blend", "Polyester", "Organic Cotton"],
+      "incompatible_fabrics": []
+    },
+    "Water-Based Ink": {
+      "temp_min_c": 160,
+      "temp_max_c": 175,
+      "curing_min_sec": 90,
+      "curing_max_sec": 130,
+      "pressure_min_bar": 2.0,
+      "pressure_max_bar": 2.8,
+      "viscosity_min_cp": 340,
+      "viscosity_max_cp": 520,
+      "preferred_fabrics": ["Cotton", "Organic Cotton", "Linen Blend"],
+      "incompatible_fabrics": []
+    },
+    "Discharge Ink": {
+      "temp_min_c": 162,
+      "temp_max_c": 174,
+      "curing_min_sec": 90,
+      "curing_max_sec": 120,
+      "pressure_min_bar": 2.1,
+      "pressure_max_bar": 2.8,
+      "viscosity_min_cp": 340,
+      "viscosity_max_cp": 500,
+      "preferred_fabrics": ["Cotton", "Organic Cotton"],
+      "incompatible_fabrics": ["Polyester"]
+    },
+    "Silicone Ink": {
+      "temp_min_c": 155,
+      "temp_max_c": 170,
+      "curing_min_sec": 85,
+      "curing_max_sec": 120,
+      "pressure_min_bar": 2.1,
+      "pressure_max_bar": 2.8,
+      "viscosity_min_cp": 600,
+      "viscosity_max_cp": 900,
+      "preferred_fabrics": ["Polyester", "Polyester-Cotton Blend", "Cotton"],
+      "incompatible_fabrics": []
+    },
+    "Pigment Ink": {
+      "temp_min_c": 162,
+      "temp_max_c": 176,
+      "curing_min_sec": 85,
+      "curing_max_sec": 120,
+      "pressure_min_bar": 2.0,
+      "pressure_max_bar": 2.9,
+      "viscosity_min_cp": 350,
+      "viscosity_max_cp": 580,
+      "preferred_fabrics": ["Cotton", "Organic Cotton", "Polyester-Cotton Blend", "Linen Blend"],
+      "incompatible_fabrics": []
+    }
+  },
+  "defect_playbook": {
+    "Cracking": {
+      "unmeasured_possible_causes": [
+        "Binder flexibility or ink-fabric pre-treatment compatibility issue",
+        "Insufficient ink film elasticity under garment stretch",
+        "Uneven infrared heat distribution inside conveyor dryer tunnel"
+      ],
+      "verification_tests": [
+        "Perform manual 25% stretch-and-recovery inspection after garment cools to room temperature.",
+        "Measure actual fabric surface curing temperature using a calibrated IR pyrometer or Tempilstik.",
+        "Run a standard wash-fastness cycle before resuming full production."
+      ],
+      "prevention_checks": [
+        "Verify dryer belt speed and heating zone calibration at shift start.",
+        "Confirm screen mesh count avoids excessive ink build-up (>120 mesh for detailed prints)."
+      ]
+    },
+    "Bleeding": {
+      "unmeasured_possible_causes": [
+        "Fabric yarn capillary wicking or residual softener/sizing on substrate",
+        "Excessive flood stroke leaving pooled ink on screen underside",
+        "Inadequate flash-cure dwell between multi-color passes"
+      ],
+      "verification_tests": [
+        "Inspect print edge sharpness under 10x loupe before and after flash curing.",
+        "Check ink viscosity using Zahn cup / viscometer prior to next batch."
+      ],
+      "prevention_checks": [
+        "Maintain print-bay relative humidity below 60% RH.",
+        "Use anti-wicking thickener or higher mesh count (156–195) for fine lines."
+      ]
+    },
+    "Fading": {
+      "unmeasured_possible_causes": [
+        "Insufficient pigment dispersion or settled ink batch",
+        "Missing white underbase on dark-dyed substrates",
+        "Expired or under-dosed catalyst/activator (for discharge/reactive inks)"
+      ],
+      "verification_tests": [
+        "Measure print color saturation Delta-E against approved strike-off standard.",
+        "Verify ink stirring homogeneity and mixing log timestamp."
+      ],
+      "prevention_checks": [
+        "Stir ink thoroughly before loading screens and enforce 4-hour pot-life tracking for activated mixes.",
+        "Avoid exceeding upper oven curing temperature to prevent thermal pigment dulling."
+      ]
+    },
+    "Pinholes": {
+      "unmeasured_possible_causes": [
+        "Micro air bubbles entrapped in ink during high-shear mixing",
+        "Loose cotton lint or dust particles blocking stencil mesh openings",
+        "Emulsion stencil pinholes or improper screen degreasing"
+      ],
+      "verification_tests": [
+        "Hold screen up to light table to inspect emulsion stencil for pinholes.",
+        "Inspect unprinted fabric surface for loose fibers before platen loading."
+      ],
+      "prevention_checks": [
+        "Filter ink through a 200-mesh strainer and degas / add 0.5% defoamer when mixing.",
+        "Pre-clean garment surface with tack cloth or lint roller prior to printing."
+      ]
+    },
+    "Uneven Coverage": {
+      "unmeasured_possible_causes": [
+        "Worn or nicked squeegee blade durometer edge",
+        "Uneven platen leveling or inconsistent off-contact distance",
+        "Partially dried ink obstructing mesh openings during pauses"
+      ],
+      "verification_tests": [
+        "Check squeegee blade edge straightness and durometer rating (65–75 Shore A).",
+        "Measure off-contact clearance uniformly across all four corners of the screen."
+      ],
+      "prevention_checks": [
+        "Flood screen between pauses to prevent ink drying-in.",
+        "Inspect platen adhesive tack and pallet flatness daily."
+      ]
+    }
+  }
+}

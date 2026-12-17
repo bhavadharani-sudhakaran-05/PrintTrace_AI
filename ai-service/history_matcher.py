@@ -52,6 +52,7 @@ def match_historical_cases(
         return {
             "recurring_count": 0,
             "recurring_alert": f"No prior {defect_type} cases recorded in the provided batch history.",
+            "causation_disclaimer": "Historical similarity reflects parameter proximity only and does not prove the same root cause without physical inspection.",
             "similar_batches": [],
             "dominant_ink_fabric": None,
         }
@@ -102,13 +103,15 @@ def match_historical_cases(
     top_combo, top_combo_cnt = combo_counts.most_common(1)[0]
 
     alert = (
-        f"Recurring Pattern: {defect_type} appeared {len(same_defect)} time(s) previously; "
-        f"most frequent combination is {top_combo[0]} on {top_combo[1]} ({top_combo_cnt} cases)."
+        f"Recurring Pattern (parameter correlation only): {defect_type} appeared {len(same_defect)} time(s) previously; "
+        f"most frequent combination is {top_combo[0]} on {top_combo[1]} ({top_combo_cnt} cases). "
+        "Verify root cause physically before applying past fixes."
     )
 
     return {
         "recurring_count": len(same_defect),
         "recurring_alert": alert,
+        "causation_disclaimer": "Historical similarity reflects parameter proximity only and does not prove the same root cause without physical inspection.",
         "dominant_ink_fabric": {"ink_type": top_combo[0], "fabric_type": top_combo[1], "count": top_combo_cnt},
         "similar_batches": scored[:top_k],
     }

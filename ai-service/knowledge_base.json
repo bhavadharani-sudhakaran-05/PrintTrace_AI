@@ -1,4 +1,13 @@
 {
+  "metadata": {
+    "threshold_basis": "Configurable baseline operating windows derived from standard textile ink TDS ranges; calibrate per ink supplier and substrate.",
+    "is_universal_limit": false
+  },
+  "plant_reference_limits": {
+    "ambient_humidity_max_pct": 65,
+    "print_speed_max_m_min": 13.5,
+    "mesh_min_count": 110
+  },
   "ink_operating_windows": {
     "Reactive Ink": {
       "temp_min_c": 165,
@@ -87,7 +96,7 @@
       ],
       "prevention_checks": [
         "Verify dryer belt speed and heating zone calibration at shift start.",
-        "Confirm screen mesh count avoids excessive ink build-up (>120 mesh for detailed prints)."
+        "Confirm screen mesh count avoids excessive ink build-up (>110 mesh for detailed prints)."
       ]
     },
     "Bleeding": {
@@ -101,7 +110,7 @@
         "Check ink viscosity using Zahn cup / viscometer prior to next batch."
       ],
       "prevention_checks": [
-        "Maintain print-bay relative humidity below 60% RH.",
+        "Maintain print-bay relative humidity below 65% RH.",
         "Use anti-wicking thickener or higher mesh count (156–195) for fine lines."
       ]
     },

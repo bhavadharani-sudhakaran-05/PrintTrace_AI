@@ -20,14 +20,18 @@ NUMERIC_FIELDS = [
 
 
 def _extract_numeric_vector(record: Dict[str, Any]) -> List[float]:
-    defaults = {
+    defaults: Dict[str, float] = {
         "temperature_c": 165.0,
         "curing_time_sec": 90.0,
         "printing_pressure_bar": 2.5,
         "mesh_count": 120.0,
         "ambient_humidity_pct": 55.0,
     }
-    return [float(record.get(k) if record.get(k) is not None else defaults[k]) for k in NUMERIC_FIELDS]
+    vec: List[float] = []
+    for k in NUMERIC_FIELDS:
+        val = record.get(k)
+        vec.append(float(val) if val is not None else defaults[k])
+    return vec
 
 
 def match_historical_cases(

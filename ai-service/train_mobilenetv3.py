@@ -13,14 +13,14 @@ import csv
 import json
 import sys
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Any, Dict, List, Tuple
 
 import cv2
 import numpy as np
 import torch
 import torch.nn as nn
 from PIL import Image
-from sklearn.metrics import accuracy_score, classification_report, confusion_matrix, f1_score
+from sklearn.metrics import accuracy_score, confusion_matrix
 from torch.utils.data import DataLoader, Dataset
 from torchvision import models, transforms
 
@@ -96,6 +96,56 @@ def build_mobilenetv3(arch: str = "large", num_classes: int = 6, pretrained: boo
     return model
 
 
+def compute_classification_metrics(
+    y_true: List[int],
+    y_pred: List[int],
+    class_names: Tuple[str, ...],
+) -> Tuple[float, List[List[int]], Dict[str, Any]]:
+    labels = list(range(len(class_names)))
+    cm_arr = confusion_matrix(y_true, y_pred, labels=labels)
+    tp = np.diag(cm_arr).astype(np.float64)
+    fp = cm_arr.sum(axis=0).astype(np.float64) - tp
+    fn = cm_arr.sum(axis=1).astype(np.float64) - tp
+    support = cm_arr.sum(axis=1).astype(int)
+
+    precision = np.divide(tp, tp + fp, out=np.zeros_like(tp), where=(tp + fp) > 0)
+    recall = np.divide(tp, tp + fn, out=np.zeros_like(tp), where=(tp + fn) > 0)
+    f1 = np.divide(
+        2.0 * precision * recall,
+        precision + recall,
+        out=np.zeros_like(tp),
+        where=(precision + recall) > 0,
+    )
+
+    macro_f1 = float(np.mean(f1))
+    total_support = int(support.sum())
+    acc = float(accuracy_score(y_true, y_pred)) if y_true else 0.0
+
+    report: Dict[str, Any] = {}
+    for idx, name in enumerate(class_names):
+        report[name] = {
+            "precision": round(float(precision[idx]), 4),
+            "recall": round(float(recall[idx]), 4),
+            "f1-score": round(float(f1[idx]), 4),
+            "support": int(support[idx]),
+        }
+    report["accuracy"] = round(acc, 4)
+    report["macro avg"] = {
+        "precision": round(float(np.mean(precision)), 4),
+        "recall": round(float(np.mean(recall)), 4),
+        "f1-score": round(macro_f1, 4),
+        "support": total_support,
+    }
+    weights = support / max(1, total_support)
+    report["weighted avg"] = {
+        "precision": round(float(np.sum(precision * weights)), 4),
+        "recall": round(float(np.sum(recall * weights)), 4),
+        "f1-score": round(float(np.sum(f1 * weights)), 4),
+        "support": total_support,
+    }
+    return macro_f1, cm_arr.tolist(), report
+
+
 def run_epoch(model, loader, criterion, optimizer, device, train: bool = True):
     model.train() if train else model.eval()
     total_loss = 0.0
@@ -108,6 +158,7 @@ def run_epoch(model, loader, criterion, optimizer, device, train: bool = True):
             targets = targets.to(device)
 
             if train:
+                assert optimizer is not None
                 optimizer.zero_grad()
 
             outputs = model(images)
@@ -123,8 +174,12 @@ def run_epoch(model, loader, criterion, optimizer, device, train: bool = True):
             targets_all.extend(targets.cpu().tolist())
 
     avg_loss = total_loss / max(1, len(targets_all))
-    acc = accuracy_score(targets_all, preds_all) if targets_all else 0.0
-    macro_f1 = f1_score(targets_all, preds_all, average="macro", zero_division=0) if targets_all else 0.0
+    acc = float(accuracy_score(targets_all, preds_all)) if targets_all else 0.0
+    macro_f1, _, _ = (
+        compute_classification_metrics(targets_all, preds_all, VALID_CLASSES)
+        if targets_all
+        else (0.0, [], {})
+    )
     return avg_loss, acc, macro_f1, targets_all, preds_all
 
 
@@ -227,15 +282,7 @@ def train_pipeline(args: argparse.Namespace) -> int:
     model.load_state_dict(ckpt["state_dict"])
     test_loss, test_acc, test_f1, y_true, y_pred = run_epoch(model, test_loader, criterion, None, device, train=False)
 
-    cm = confusion_matrix(y_true, y_pred, labels=list(range(len(VALID_CLASSES)))).tolist()
-    cls_report = classification_report(
-        y_true,
-        y_pred,
-        labels=list(range(len(VALID_CLASSES))),
-        target_names=list(VALID_CLASSES),
-        output_dict=True,
-        zero_division=0,
-    )
+    _, cm, cls_report = compute_classification_metrics(y_true, y_pred, VALID_CLASSES)
 
     eval_report = {
         "architecture": f"mobilenet_v3_{args.arch}",

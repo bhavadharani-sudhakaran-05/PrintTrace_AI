@@ -5,6 +5,5 @@
     ".",
     "scripts"
   ],
-  "pythonVersion": "3.12",
-  "reportMissingImports": "warning"
+  "pythonVersion": "3.12"
 }

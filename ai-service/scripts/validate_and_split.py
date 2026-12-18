@@ -132,6 +132,7 @@ def validate_dataset(
     annotations_csv: Optional[Path] = None,
     min_per_class: int = 20,
     require_complete_annotations: bool = False,
+    sources_csv: Optional[Path] = None,
 ) -> dict:
     rejection_log: List[dict] = []
     valid_records: List[dict] = []
@@ -172,6 +173,15 @@ def validate_dataset(
     csv_errors: List[str] = []
     if annotations_present and annotations_csv is not None:
         csv_annotations, csv_errors = load_annotations_csv(annotations_csv)
+
+    approved_sources: Optional[set[str]] = None
+    if sources_csv and sources_csv.exists():
+        from scripts.source_registry import SourceRegistry
+
+        approved_sources = {
+            sid for sid, rec in SourceRegistry(sources_csv).list_sources().items()
+            if rec["status"] == "approved"
+        }
 
     seen_sha: Dict[str, str] = {}
     seen_dhashes: List[Tuple[int, str]] = []
@@ -239,6 +249,12 @@ def validate_dataset(
                     rejection_log.append({
                         "file": rel_path,
                         "reason": f"Label mismatch: folder='{cls}' vs CSV='{meta['defect_class']}'",
+                    })
+                    continue
+                if approved_sources is not None and meta["image_source"] not in approved_sources:
+                    rejection_log.append({
+                        "file": rel_path,
+                        "reason": f"Unapproved or unregistered image_source '{meta['image_source']}'",
                     })
                     continue
             else:
@@ -316,7 +332,14 @@ def validate_dataset(
                 "sha256": sha,
             })
 
-    orphan_csv_rows = sorted(set(csv_annotations.keys()) - matched_csv_keys)
+    orphan_csv_rows = sorted(
+        k for k in (set(csv_annotations.keys()) - matched_csv_keys)
+        if csv_annotations[k]["annotation_status"] != "rejected"
+    )
+    rejected_csv_rows = sorted(
+        k for k in (set(csv_annotations.keys()) - matched_csv_keys)
+        if csv_annotations[k]["annotation_status"] == "rejected"
+    )
     completeness_pct = (
         round((complete_metadata_count / total_scanned_images) * 100.0, 1)
         if total_scanned_images > 0
@@ -365,6 +388,7 @@ def validate_dataset(
             "unannotated_images": unannotated_images,
             "incomplete_metadata_rows": incomplete_metadata_rows,
             "orphan_csv_rows": orphan_csv_rows,
+            "rejected_csv_rows": rejected_csv_rows,
             "completeness_pct": completeness_pct,
         },
         "valid_records": valid_records,

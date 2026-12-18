@@ -23,11 +23,20 @@ This guide defines how to collect, photograph, annotate, validate, and audit **g
      - `ai-service/datasets/textile_defects/uneven_coverage/`
      - `ai-service/datasets/textile_defects/normal/`
    - **No Synthetic or Mismatched Labels:** Never generate synthetic defect images as real training samples, and never relabel weaving/loom flaws (`Broken Yarn`, `Needle Mark`, `Torn Hole`) as printing defects.
-4. **Complete Metadata (`ai-service/datasets/annotations.csv`)**
-   - Copy `ai-service/datasets/annotations_template.csv` to `ai-service/datasets/annotations.csv`.
-   - Record all 8 columns for every image (`image_filename, defect_class, fabric_type, printing_method, ink_type, production_batch_id, image_source, annotation_status`).
-   - Always record `production_batch_id` so multiple photos from the same production batch stay grouped in the same train, validation, or test split.
-5. **Run Readiness & Leakage-Safe Split Checks**
+4. **Register Approved Source (`ai-service/datasets/sources.csv`)**
+   - Copy `ai-service/datasets/sources_template.csv` to `ai-service/datasets/sources.csv` and register each capture source (`source_id`, `source_type`, `capture_location`, `licence_or_permission`, `camera_device`, `collector_name`, `collection_date`, `status`).
+5. **Stage & Intake With Authenticity & Duplicate Safeguards**
+   - Run `acquisition_intake.py` to validate genuine textile photo texture, block exact/near-duplicates across all 6 classes, and record `pending_review` metadata in `annotations.csv`:
+     ```powershell
+     .\.venv\Scripts\python.exe scripts/acquisition_intake.py --image datasets/raw/sample.jpg --defect-class cracking --fabric-type Cotton --printing-method Screen --ink-type "Reactive Ink" --batch-id PT-1201 --source-id SRC-01
+     ```
+6. **Manual Verification & Review (`review_annotations.py`)**
+   - Inspect `pending_review` records and explicitly verify, relabel, or reject each image:
+     ```powershell
+     .\.venv\Scripts\python.exe scripts/review_annotations.py --list-pending
+     .\.venv\Scripts\python.exe scripts/review_annotations.py --verify sample.jpg --reviewer "Bhavadharani"
+     ```
+7. **Run Readiness & Leakage-Safe Split Checks**
    ```powershell
    .\.venv\Scripts\python.exe scripts/dataset_readiness.py
    .\.venv\Scripts\python.exe scripts/validate_and_split.py

@@ -102,8 +102,6 @@ class HealthResponse(BaseModel):
     cv_engine_ready: bool
     ml_required: bool
     analysis_mode: str
-    mobilenetv3_model_available: bool
-    model_path: str
     classification_status: str
     root_cause_engine: str
     historical_intelligence: str

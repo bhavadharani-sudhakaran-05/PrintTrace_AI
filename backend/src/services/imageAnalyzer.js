@@ -3,8 +3,8 @@ const path = require('path');
 const sharp = require('sharp');
 
 /**
- * Module 2: AI-Based Print Defect Detection
- * 1. Calls external Python FastAPI + OpenCV/PyTorch service if AI_SERVICE_URL is reachable.
+ * Module 2: Print Defect Detection
+ * 1. Calls external Python FastAPI Non-ML OpenCV + NumPy service if AI_SERVICE_URL is reachable.
  * 2. Otherwise runs embedded Node.js Sharp pixel-level CV feature extraction & classifier.
  */
 

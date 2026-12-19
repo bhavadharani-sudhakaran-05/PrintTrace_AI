@@ -2,8 +2,11 @@
   "venvPath": ".",
   "venv": ".venv",
   "extraPaths": [
-    ".",
-    "scripts"
+    "."
+  ],
+  "exclude": [
+    ".venv",
+    "archive_ml"
   ],
   "pythonVersion": "3.12",
   "typeCheckingMode": "standard"

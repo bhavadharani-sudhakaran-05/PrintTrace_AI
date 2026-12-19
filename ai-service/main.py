@@ -29,13 +29,12 @@ from schemas import (
     ProductionParameters,
 )
 
-MODEL_PATH = Path(__file__).resolve().parent / "models" / "mobilenetv3_printtrace.pth"
 ALLOWED_IMAGE_FORMATS = {"JPEG", "PNG", "WEBP"}
 MIN_IMAGE_DIM = 128
 
 app = FastAPI(
     title="PrintTrace AI Inference & Investigation Service",
-    description="FastAPI service for textile printing root-cause investigation, historical KNN intelligence, and MobileNetV3 inference.",
+    description="FastAPI service for Non-ML OpenCV + NumPy textile printing defect inspection, domain root-cause investigation, and KNN historical intelligence.",
     version="2.0.0",
 )
 
@@ -105,8 +104,6 @@ def health() -> HealthResponse:
         cv_engine_ready=True,
         ml_required=False,
         analysis_mode="non_ml_opencv_numpy_v2",
-        mobilenetv3_model_available=MODEL_PATH.exists(),
-        model_path=str(MODEL_PATH),
         classification_status="ready (Non-ML OpenCV + NumPy visual inspection)",
         root_cause_engine="rule_based_textile_domain_v1",
         historical_intelligence="knn_sqlite_lifecycle_v1",

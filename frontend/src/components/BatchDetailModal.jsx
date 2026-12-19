@@ -18,10 +18,12 @@ export default function BatchDetailModal({ batch, onClose, onUpdated }) {
   if (!batch) return null;
 
   const isDefect = Boolean(batch.defect_detected);
+  const isUncertain = !isDefect && batch.defect_type === 'Uncertain';
   const factors = batch.root_cause_factors || [];
   const actions = batch.suggested_actions || [];
   const similar = batch.historical?.similarBatches || [];
   const cv = batch.cv_metrics || {};
+  const secondaryDefects = Array.isArray(cv.secondaryDefects) ? cv.secondaryDefects : [];
 
   const handleSave = async () => {
     setSaving(true);
@@ -72,7 +74,7 @@ export default function BatchDetailModal({ batch, onClose, onUpdated }) {
           <div className="grid grid-cols-1 md:grid-cols-12 gap-5">
             <div className="md:col-span-5 relative rounded-xl overflow-hidden bg-slate-900 border border-slate-200 min-h-[210px]">
               <img src={batch.image_path} alt={batch.batch_code} className="w-full h-full object-cover" />
-              {isDefect && Number(batch.bbox_w) > 0 && (
+              {(isDefect || isUncertain) && Number(batch.bbox_w) > 0 && (
                 <div
                   style={{
                     left: `${batch.bbox_x}%`,
@@ -80,15 +82,25 @@ export default function BatchDetailModal({ batch, onClose, onUpdated }) {
                     width: `${batch.bbox_w}%`,
                     height: `${batch.bbox_h}%`
                   }}
-                  className="absolute border-2 border-red-500 bg-red-500/10 rounded-sm"
+                  className={`absolute border-2 ${isUncertain ? 'border-amber-400 bg-amber-400/10' : 'border-red-500 bg-red-500/10'} rounded-sm`}
                 />
               )}
+              {isDefect &&
+                secondaryDefects.map((sd, idx) =>
+                  sd?.bbox?.w > 0 ? (
+                    <div
+                      key={`modal-sec-${idx}`}
+                      style={{ left: `${sd.bbox.x}%`, top: `${sd.bbox.y}%`, width: `${sd.bbox.w}%`, height: `${sd.bbox.h}%` }}
+                      className="absolute border-2 border-dashed border-amber-400 bg-amber-400/10 rounded-sm"
+                    />
+                  ) : null
+                )}
               <span
                 className={`absolute top-2.5 right-2.5 px-2.5 py-1 rounded text-xs font-semibold ${
-                  isDefect ? 'bg-rose-600 text-white' : 'bg-emerald-600 text-white'
+                  isDefect ? 'bg-rose-600 text-white' : isUncertain ? 'bg-amber-500 text-white' : 'bg-emerald-600 text-white'
                 }`}
               >
-                {isDefect ? `${batch.severity} Severity` : 'Quality Passed'}
+                {isDefect ? `${batch.severity} Severity` : isUncertain ? 'Manual Review' : 'Quality Passed'}
               </span>
             </div>
 
@@ -115,9 +127,16 @@ export default function BatchDetailModal({ batch, onClose, onUpdated }) {
           {/* CV Vision Breakdown */}
           {Object.keys(cv).length > 0 && (
             <div className="bg-slate-50 rounded-xl p-4 border border-slate-200/70">
-              <div className="flex items-center gap-2 text-xs font-semibold text-slate-700 mb-3">
-                <Cpu className="w-4 h-4 text-brand-purple" />
-                <span>AI Computer Vision Feature Scores</span>
+              <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-700 mb-3 flex-wrap">
+                <div className="flex items-center gap-2">
+                  <Cpu className="w-4 h-4 text-brand-purple" />
+                  <span>Non-ML Computer Vision Evidence Scores</span>
+                </div>
+                <span className="text-[11px] font-normal text-slate-500">
+                  {cv.fallbackUsed
+                    ? `Fallback Mode: ${cv.fallbackReason || 'FastAPI offline'}`
+                    : 'Algorithmic signal scores (0–100), not calibrated ML probabilities'}
+                </span>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                 {[
@@ -140,6 +159,28 @@ export default function BatchDetailModal({ batch, onClose, onUpdated }) {
                     </div>
                   </div>
                 ))}
+              </div>
+              <div className="mt-3 pt-2.5 border-t border-slate-200/60 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-600">
+                {cv.printedAreaPct !== null && cv.printedAreaPct !== undefined && (
+                  <span>Printed ROI: <strong>{cv.printedAreaPct}%</strong></span>
+                )}
+                {cv.defectAreaPct !== null && cv.defectAreaPct !== undefined && (
+                  <span>Defect Area: <strong>{cv.defectAreaPct}%</strong></span>
+                )}
+                {cv.printSubstrateDeltaE !== undefined && (
+                  <span>Print–Cloth ΔE: <strong>{cv.printSubstrateDeltaE}</strong></span>
+                )}
+                {cv.signalMargin !== undefined && (
+                  <span>Margin: <strong>{cv.signalMargin}</strong></span>
+                )}
+                {secondaryDefects.length > 0 && (
+                  <span className="text-amber-700 font-medium">
+                    Secondary Defects: {secondaryDefects.map((s) => `${s.defectType} (${s.score}%)`).join(', ')}
+                  </span>
+                )}
+                {cv.uncertainReason && (
+                  <span className="text-amber-700">{cv.uncertainReason}</span>
+                )}
               </div>
             </div>
           )}

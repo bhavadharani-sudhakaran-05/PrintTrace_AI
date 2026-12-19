@@ -158,6 +158,22 @@ class TestFastAPIEndpoints(unittest.TestCase):
         )
         self.assertEqual(invalid_resp.status_code, 422)
 
+        # Uncertain visual state handled cleanly without fabricating causes
+        unc_resp = self.client.post(
+            "/investigate",
+            json={
+                "defect_type": "Uncertain",
+                "production_params": {
+                    "ink_type": "Reactive Ink",
+                    "fabric_type": "Cotton",
+                },
+                "include_historical_reuse": False,
+            },
+        )
+        self.assertEqual(unc_resp.status_code, 200)
+        self.assertEqual(unc_resp.json()["defect_type"], "Uncertain")
+        self.assertEqual(unc_resp.json()["confirmed_causes"], [])
+
         # Invalid defect category -> 422
         bad_defect = self.client.post(
             "/investigate",

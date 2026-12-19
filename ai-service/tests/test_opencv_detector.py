@@ -160,6 +160,42 @@ class TestNonMLOpenCVDetector(unittest.TestCase):
         with self.assertRaises(ValueError):
             detect_textile_defect(b"invalid-image-bytes", {})
 
+    def test_8_blank_unprinted_fabric_returns_uncertain_with_reliability_metadata(self):
+        blank_cloth = _make_woven_base(480, 360, (125, 130, 135))
+        res = detect_textile_defect(_encode_png(blank_cloth), {})
+        self.assertFalse(res["defectDetected"])
+        self.assertEqual(res["defectType"], "Uncertain")
+        self.assertEqual(res["severity"], "Uncertain")
+        cv = res["cvMetrics"]
+        self.assertEqual(cv["scoreType"], "non_ml_algorithmic_evidence_score")
+        self.assertEqual(cv["calibrationStatus"], "uncalibrated_heuristic_thresholds")
+        self.assertFalse(cv["fallbackUsed"])
+        self.assertIsNotNone(cv["uncertainReason"])
+        self.assertEqual(res["secondaryDefects"], [])
+
+    def test_9_cooccurring_bleeding_and_cracking_reports_secondary_defect(self):
+        img = _make_woven_base(480, 360, (235, 235, 238)).astype(np.float32)
+        # Dyed magenta/red ink halo (bleeding margin) around center block
+        halo = np.zeros_like(img)
+        cv2.rectangle(halo, (105, 65), (375, 295), (35, 20, 210), -1)
+        halo_blur = cv2.GaussianBlur(halo, (0, 0), sigmaX=12.0, sigmaY=12.0)
+        alpha = np.clip(np.max(halo_blur, axis=2, keepdims=True) / 210.0, 0.0, 0.72)
+        img = img * (1.0 - alpha) + np.array([[[35.0, 20.0, 210.0]]]) * alpha
+        out = np.clip(img, 0, 255).astype(np.uint8)
+        cv2.rectangle(out, (125, 85), (355, 275), (40, 25, 205), -1)
+        # Bright substrate fissures inside ink core
+        for y_row in (120, 155, 190, 225):
+            pts = np.array([[155, y_row], [205, y_row + 12], [260, y_row - 8], [320, y_row + 10]], dtype=np.int32)
+            cv2.polylines(out, [pts], False, (235, 235, 238), thickness=3)
+
+        res = detect_textile_defect(_encode_png(out), {"temperature_c": 152, "printing_pressure_bar": 3.7})
+        self.assertTrue(res["defectDetected"])
+        detected_set = {res["defectType"]} | {s["defectType"] for s in res["secondaryDefects"]}
+        self.assertEqual(detected_set, {"Cracking", "Bleeding"})
+        for sec in res["secondaryDefects"]:
+            self.assertGreater(sec["bbox"]["w"], 0.0)
+            self.assertGreaterEqual(sec["score"], 42.0)
+
 
 if __name__ == "__main__":
     unittest.main()

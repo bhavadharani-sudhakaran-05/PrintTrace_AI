@@ -13,10 +13,12 @@ const AI_SERVICE_URL = process.env.AI_SERVICE_URL || 'http://localhost:8000';
 async function tryPythonAiService(imagePath, productionParams) {
   try {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 1000);
+    const timeout = setTimeout(() => controller.abort(), 1200);
     const healthRes = await fetch(`${AI_SERVICE_URL}/health`, { signal: controller.signal });
     clearTimeout(timeout);
-    if (!healthRes.ok) return null;
+    if (!healthRes.ok) {
+      return { status: 'unavailable', reason: `Python FastAPI health returned HTTP ${healthRes.status}` };
+    }
 
     const fileBuffer = fs.readFileSync(imagePath);
     const formData = new FormData();
@@ -27,21 +29,46 @@ async function tryPythonAiService(imagePath, productionParams) {
       method: 'POST',
       body: formData
     });
-    if (!res.ok) return null;
+    if (res.status === 400 || res.status === 422) {
+      const errBody = await res.json().catch(() => ({}));
+      const msg = typeof errBody.detail === 'string' ? errBody.detail : 'Invalid image or production parameters';
+      return { status: 'validation_error', httpStatus: res.status, message: msg };
+    }
+    if (!res.ok) {
+      return { status: 'unavailable', reason: `Python FastAPI /analyze returned HTTP ${res.status}` };
+    }
     const data = await res.json();
-    return { ...data, engine: 'python-fastapi-opencv' };
-  } catch {
-    return null;
+    return { status: 'ok', result: { ...data, fallbackUsed: false, fallbackReason: null, engine: 'python-fastapi-opencv' } };
+  } catch (err) {
+    const reason = err?.name === 'AbortError'
+      ? `Python OpenCV service timed out at ${AI_SERVICE_URL}`
+      : `Python OpenCV service unreachable at ${AI_SERVICE_URL}`;
+    return { status: 'unavailable', reason };
   }
 }
 
-async function analyzePixelsWithSharp(imagePath, productionParams = {}) {
+async function analyzePixelsWithSharp(imagePath, productionParams = {}, fallbackReason = null) {
   const size = 256;
-  const { data } = await sharp(imagePath)
-    .removeAlpha()
-    .resize(size, size, { fit: 'fill' })
-    .raw()
-    .toBuffer({ resolveWithObject: true });
+  let meta;
+  let data;
+  try {
+    const decoded = await sharp(imagePath)
+      .removeAlpha()
+      .resize(size, size, { fit: 'fill' })
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    data = decoded.data;
+    meta = await sharp(imagePath).metadata();
+  } catch (err) {
+    const bad = new Error(`Invalid or corrupted image file: ${err.message}`);
+    bad.statusCode = 400;
+    throw bad;
+  }
+  if ((meta.width || 0) < 128 || (meta.height || 0) < 128) {
+    const small = new Error(`Image resolution ${meta.width || 0}x${meta.height || 0} is below minimum 128x128.`);
+    small.statusCode = 400;
+    throw small;
+  }
 
   const totalPixels = size * size;
   const lum = new Float32Array(totalPixels);
@@ -231,16 +258,36 @@ async function analyzePixelsWithSharp(imagePath, productionParams = {}) {
   ].sort((a, b) => b.score - a.score);
 
   const top = scores[0];
-  const isClean = top.score < 32;
+  const second = scores[1];
+  const margin = Number(Math.max(0, top.score - second.score).toFixed(1));
+  const isBlankOrFlat = lumStd < 4.5 && meanSat < 10.0 && sharpRatio < 0.25;
+  const isBorderline = (top.score >= 27 && top.score < 35) || (top.score >= 32 && top.score < 42 && margin < 3.5);
+  const isClean = !isBlankOrFlat && !isBorderline && top.score < 27;
 
-  const defectType = isClean ? 'No Defect' : top.type;
-  const confidencePct = isClean
-    ? Number(Math.min(98.4, 88 + (32 - top.score) * 0.32).toFixed(1))
-    : Number(Math.min(97.6, Math.max(76.5, 64 + top.score * 0.34)).toFixed(1));
+  let defectType;
+  let defectDetected;
+  let severity;
+  let confidencePct;
+  let uncertainReason = null;
 
-  let severity = 'None';
-  if (!isClean) {
-    severity = top.score >= 72 ? 'High' : top.score >= 46 ? 'Medium' : 'Low';
+  if (isBlankOrFlat || isBorderline) {
+    defectType = 'Uncertain';
+    defectDetected = false;
+    severity = 'Uncertain';
+    confidencePct = Number(Math.min(68, Math.max(45, 50 + margin * 2)).toFixed(1));
+    uncertainReason = isBlankOrFlat
+      ? 'Uniform/low-contrast frame detected in Sharp fallback; verify that a printed region is visible.'
+      : `Borderline Sharp fallback score (${top.score.toFixed(1)}, margin=${margin}); verify via Python OpenCV or manual check.`;
+  } else if (isClean) {
+    defectType = 'No Defect';
+    defectDetected = false;
+    severity = 'None';
+    confidencePct = Number(Math.min(96.0, 80 + (32 - top.score) * 0.45).toFixed(1));
+  } else {
+    defectType = top.type;
+    defectDetected = true;
+    severity = top.score >= 85 ? 'Critical' : top.score >= 70 ? 'High' : top.score >= 50 ? 'Medium' : 'Low';
+    confidencePct = Number(Math.min(94.0, Math.max(58.0, 54 + top.score * 0.34 + margin * 0.16)).toFixed(1));
   }
 
   let maxTileVal = -1;
@@ -257,17 +304,18 @@ async function analyzePixelsWithSharp(imagePath, productionParams = {}) {
     }
   }
 
-  const bbox_x = isClean ? 0 : Math.max(10, Math.min(50, peakTx * 12.5 - 12));
-  const bbox_y = isClean ? 0 : Math.max(10, Math.min(48, peakTy * 12.5 - 12));
-  const bbox_w = isClean ? 0 : 44;
-  const bbox_h = isClean ? 0 : 48;
+  const bbox_x = defectDetected || isBorderline ? Math.max(10, Math.min(50, peakTx * 12.5 - 12)) : 0;
+  const bbox_y = defectDetected || isBorderline ? Math.max(10, Math.min(48, peakTy * 12.5 - 12)) : 0;
+  const bbox_w = defectDetected || isBorderline ? 44 : 0;
+  const bbox_h = defectDetected || isBorderline ? 48 : 0;
 
   return {
-    defectDetected: !isClean,
+    defectDetected,
     defectType,
     confidencePct,
     severity,
     bbox: { x: bbox_x, y: bbox_y, w: bbox_w, h: bbox_h },
+    secondaryDefects: [],
     cvMetrics: {
       crackScore: Number(crackScore.toFixed(1)),
       bleedScore: Number(bleedScore.toFixed(1)),
@@ -276,16 +324,35 @@ async function analyzePixelsWithSharp(imagePath, productionParams = {}) {
       unevenScore: Number(unevenScore.toFixed(1)),
       meanSaturation: Number(meanSat.toFixed(1)),
       contrastStd: Number(lumStd.toFixed(1)),
-      edgeDensityPct: Number(sharpRatio.toFixed(2))
+      edgeDensityPct: Number(sharpRatio.toFixed(2)),
+      printedAreaPct: null,
+      defectAreaPct: null,
+      secondaryDefectBoxes: [],
+      secondaryDefects: [],
+      fallbackUsed: true,
+      fallbackStatus: 'degraded_sharp_fallback',
+      fallbackReason: fallbackReason || 'Python OpenCV FastAPI service unavailable',
+      scoreType: 'node_sharp_heuristic_fallback',
+      calibrationStatus: 'uncalibrated_fallback',
+      calibrationNote: 'Evaluated using basic Node Sharp fallback heuristic while FastAPI OpenCV was unavailable.',
+      signalMargin: margin,
+      uncertainReason
     },
-    engine: 'node-sharp-cv'
+    fallbackUsed: true,
+    fallbackReason: fallbackReason || 'Python OpenCV FastAPI service unavailable',
+    engine: 'node-sharp-cv-fallback'
   };
 }
 
 async function analyzeFabricImage(imagePath, productionParams = {}) {
-  const pythonResult = await tryPythonAiService(imagePath, productionParams);
-  if (pythonResult) return pythonResult;
-  return analyzePixelsWithSharp(imagePath, productionParams);
+  const pythonOutcome = await tryPythonAiService(imagePath, productionParams);
+  if (pythonOutcome.status === 'ok') return pythonOutcome.result;
+  if (pythonOutcome.status === 'validation_error') {
+    const err = new Error(pythonOutcome.message);
+    err.statusCode = pythonOutcome.httpStatus;
+    throw err;
+  }
+  return analyzePixelsWithSharp(imagePath, productionParams, pythonOutcome.reason);
 }
 
 module.exports = { analyzeFabricImage };

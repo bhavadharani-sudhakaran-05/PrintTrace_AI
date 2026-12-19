@@ -462,10 +462,10 @@ def _inspect_fading(prep: Dict[str, Any], roi: Dict[str, Any]) -> Tuple[float, n
     m_print: np.ndarray = roi["m_print"]
     m_bg: np.ndarray = roi["m_bg"]
 
-    mean_sat = float(np.mean(hsv[:, :, 1]) / 255.0 * 100.0)
     contrast_std = float(np.std(l_raw))
 
     if np.sum(m_print) >= 40:
+        mean_sat = float(np.mean(hsv[:, :, 1][m_print]) / 255.0 * 100.0)
         l_p = float(np.median(l_raw[m_print]))
         a_p = float(np.median(a_raw[m_print]))
         b_p = float(np.median(b_raw[m_print]))
@@ -473,6 +473,7 @@ def _inspect_fading(prep: Dict[str, Any], roi: Dict[str, Any]) -> Tuple[float, n
         c_p90 = float(np.percentile(chroma_print, 90))
         l_span = float(np.percentile(l_raw[m_print], 90) - np.percentile(l_raw[m_print], 10))
     else:
+        mean_sat = float(np.mean(hsv[:, :, 1]) / 255.0 * 100.0)
         l_p = float(np.mean(l_raw))
         a_p = float(np.mean(a_raw))
         b_p = float(np.mean(b_raw))
@@ -494,7 +495,8 @@ def _inspect_fading(prep: Dict[str, Any], roi: Dict[str, Any]) -> Tuple[float, n
         contrast_deficit = max(0.0, (34.0 - contrast_std) * 1.85)
         sep_deficit = max(0.0, (55.0 - print_sub_de) * 1.15)
         sat_deficit = max(0.0, (26.0 - mean_sat) * 1.10)
-        span_deficit = max(0.0, (42.0 - l_span) * 0.70)
+        # Uniform solid vivid prints naturally have small internal L* span; only add internal span deficit when print chroma & separation are subdued
+        span_deficit = max(0.0, (42.0 - l_span) * 0.70) if (c_p90 < 28.0 or print_sub_de < 65.0) else 0.0
         strength = (
             chroma_deficit * 0.55
             + contrast_deficit * 0.85

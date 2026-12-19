@@ -30,6 +30,7 @@ DEFECT_CANONICAL_MAP = {
     "uneven coverage": "Uneven Coverage",
     "normal": "Normal",
     "no defect": "Normal",
+    "uncertain": "Uncertain",
 }
 
 PARAMETER_BOUNDS: Dict[str, Tuple[float, float]] = {
@@ -160,6 +161,30 @@ def investigate_root_causes(defect_type: str, production_params: Dict[str, Any])
             ],
             "verification_tests": ["Continue standard wash-fastness & visual inspection audit."],
             "prevention_checks": ["Log batch baseline parameters as reference."],
+            "invalid_or_missing_parameters": audit_issues,
+            "operating_window": window,
+        }
+
+    if canonical_defect == "Uncertain":
+        return {
+            "defect_type": "Uncertain",
+            "analysis_mode": "rule_based_textile_domain_v1",
+            "threshold_basis": metadata["threshold_basis"],
+            "confirmed_causes": [],
+            "possible_causes": [
+                {
+                    "status": "hypothesis",
+                    "cause": "Visual image evidence was insufficient or borderline to isolate a single printing failure.",
+                    "evidence": "Inspect printed textile under uniform lighting or retake a closer top-down photograph.",
+                    "confidence_basis": "Inconclusive visual threshold margin",
+                }
+            ],
+            "corrective_actions": [
+                "Retake a focused top-down photograph covering the printed region under diffuse daylight or inspection LED.",
+                "Verify batch parameters manually against supplier TDS operating windows before adjusting equipment.",
+            ],
+            "verification_tests": ["Perform manual visual & rub/wash check on the printed motif."],
+            "prevention_checks": ["Capture calibration frame with both printed design and unprinted textile margin visible."],
             "invalid_or_missing_parameters": audit_issues,
             "operating_window": window,
         }

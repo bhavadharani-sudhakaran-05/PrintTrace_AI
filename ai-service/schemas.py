@@ -15,12 +15,14 @@ DefectCategory = Literal[
     "Uneven Coverage",
     "Normal",
     "No Defect",
+    "Uncertain",
     "cracking",
     "bleeding",
     "fading",
     "pinholes",
     "uneven_coverage",
     "normal",
+    "uncertain",
 ]
 
 OutcomeStatus = Literal["resolved", "partially_resolved", "unresolved"]
@@ -120,6 +122,7 @@ class AnalyzeResponse(BaseModel):
     confidencePct: float
     severity: str
     bbox: BBoxSchema
+    secondaryDefects: List[Dict[str, Any]] = []
     cvMetrics: Dict[str, Any]
     engine: str
     imageMetadata: Dict[str, Any]

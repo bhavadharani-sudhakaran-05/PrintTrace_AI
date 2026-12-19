@@ -61,6 +61,25 @@ function investigateRootCauses(defectType, params) {
     };
   }
 
+  if (defectType === 'Uncertain') {
+    return {
+      possibleRootCauses: ['Borderline visual evidence or insufficient printed region contrast'],
+      rootCauseFactors: [
+        {
+          factor: 'Visual Signal Margin',
+          impact: 55,
+          status: 'Warning',
+          detail: `Uploaded frame did not exhibit a decisive defect signature above confidence separation thresholds on ${fabricType}.`
+        }
+      ],
+      suggestedActions: [
+        'Retake a top-down close-up covering the printed design under diffuse lighting and verify manually.',
+        `Confirm ${inkType} operating parameters (${inkWindow.min}–${inkWindow.max} °C, ${inkWindow.minTime}+ sec) directly on the press.`
+      ],
+      primaryAction: 'Manual visual confirmation required — visual evidence was inconclusive.'
+    };
+  }
+
   const factors = [];
   const causes = [];
   const actions = [];

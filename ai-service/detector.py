@@ -22,11 +22,27 @@ import cv2
 import numpy as np
 
 DEFECT_SEVERITY_THRESHOLDS = {
+    "uncertain_low": 26.0,
     "detect": 32.0,
+    "uncertain_high": 36.0,
     "medium": 50.0,
     "high": 70.0,
     "critical": 85.0,
 }
+
+SECONDARY_DEFECT_MIN_SCORE = 42.0
+
+
+def _score_to_severity(score: float) -> str:
+    if score >= DEFECT_SEVERITY_THRESHOLDS["critical"]:
+        return "Critical"
+    if score >= DEFECT_SEVERITY_THRESHOLDS["high"]:
+        return "High"
+    if score >= DEFECT_SEVERITY_THRESHOLDS["medium"]:
+        return "Medium"
+    if score >= DEFECT_SEVERITY_THRESHOLDS["detect"]:
+        return "Low"
+    return "None"
 
 
 def _saturate(x: float, half_sat: float, cap: float = 97.0) -> float:
@@ -604,38 +620,71 @@ def detect_textile_defect(image_bytes: bytes, production_params: Dict[str, Any])
         uneven_score = min(97.0, uneven_score + 6.0)
 
     candidates = [
-        ("Cracking", crack_score, crack_mask),
-        ("Bleeding", bleed_score, bleed_mask),
-        ("Fading", fade_score, fade_mask),
-        ("Pinholes", pinhole_score, pinhole_mask),
-        ("Uneven Coverage", uneven_score, uneven_mask),
+        ("Cracking", crack_score, crack_mask, crack_meta),
+        ("Bleeding", bleed_score, bleed_mask, bleed_meta),
+        ("Fading", fade_score, fade_mask, fade_meta),
+        ("Pinholes", pinhole_score, pinhole_mask, pinhole_meta),
+        ("Uneven Coverage", uneven_score, uneven_mask, uneven_meta),
     ]
     candidates.sort(key=lambda item: item[1], reverse=True)
 
-    top_type, top_score, top_mask = candidates[0]
+    top_type, top_score, top_mask, _ = candidates[0]
     second_score = candidates[1][1]
+    signal_margin = round(max(0.0, top_score - second_score), 1)
 
-    is_clean = top_score < DEFECT_SEVERITY_THRESHOLDS["detect"]
-    defect_type = "No Defect" if is_clean else top_type
+    max_de_p95 = float(np.percentile(roi["delta_e"], 95))
+    insufficient_print = roi["printed_area_pct"] < 2.0 and max_de_p95 < 16.0
+    borderline_zone = (
+        DEFECT_SEVERITY_THRESHOLDS["uncertain_low"] <= top_score < DEFECT_SEVERITY_THRESHOLDS["uncertain_high"]
+    )
+    ambiguous_tie = (
+        DEFECT_SEVERITY_THRESHOLDS["detect"] <= top_score < 42.0 and signal_margin < 3.5
+    )
 
-    if is_clean:
-        severity = "None"
-        confidence = min(97.5, round(82.0 + (DEFECT_SEVERITY_THRESHOLDS["detect"] - top_score) * 0.45, 1))
+    secondary_defects: List[Dict[str, Any]] = []
+    uncertain_reason: str | None = None
+
+    if insufficient_print:
+        defect_detected = False
+        defect_type = "Uncertain"
+        severity = "Uncertain"
+        confidence = round(max(45.0, min(68.0, 58.0 - max_de_p95 * 0.4)), 1)
         bbox = {"x": 0.0, "y": 0.0, "w": 0.0, "h": 0.0}
         secondary_boxes: List[Dict[str, float]] = []
         defect_area_pct = 0.0
+        uncertain_reason = (
+            "Insufficient printed motif contrast (<2% printed area detected); photo may depict unprinted fabric or uniform surface."
+        )
+    elif borderline_zone or ambiguous_tie:
+        defect_detected = False
+        defect_type = "Uncertain"
+        severity = "Uncertain"
+        confidence = round(min(69.5, max(48.0, 48.0 + signal_margin * 2.5)), 1)
+        bbox, secondary_boxes = _extract_contour_boxes(
+            top_mask,
+            img_w=img_w,
+            img_h=img_h,
+            dilate_size=13,
+            fallback_mask=roi["m_print"],
+        )
+        print_px = max(1, int(np.sum(roi["m_print"])))
+        defect_area_pct = round(min(100.0, (float(np.sum(top_mask)) / float(print_px)) * 100.0), 2)
+        uncertain_reason = (
+            f"Borderline visual evidence near detection threshold (top={round(top_score, 1)}, margin={signal_margin}); manual review recommended."
+        )
+    elif top_score < DEFECT_SEVERITY_THRESHOLDS["uncertain_low"]:
+        defect_detected = False
+        defect_type = "No Defect"
+        severity = "None"
+        confidence = min(97.5, round(82.0 + (DEFECT_SEVERITY_THRESHOLDS["detect"] - top_score) * 0.45, 1))
+        bbox = {"x": 0.0, "y": 0.0, "w": 0.0, "h": 0.0}
+        secondary_boxes = []
+        defect_area_pct = 0.0
     else:
-        if top_score >= DEFECT_SEVERITY_THRESHOLDS["critical"]:
-            severity = "Critical"
-        elif top_score >= DEFECT_SEVERITY_THRESHOLDS["high"]:
-            severity = "High"
-        elif top_score >= DEFECT_SEVERITY_THRESHOLDS["medium"]:
-            severity = "Medium"
-        else:
-            severity = "Low"
-
-        margin = max(0.0, top_score - second_score)
-        confidence = min(97.5, max(58.0, round(55.0 + top_score * 0.36 + margin * 0.18, 1)))
+        defect_detected = True
+        defect_type = top_type
+        severity = _score_to_severity(top_score)
+        confidence = min(97.5, max(58.0, round(55.0 + top_score * 0.36 + signal_margin * 0.18, 1)))
         bbox, secondary_boxes = _extract_contour_boxes(
             top_mask,
             img_w=img_w,
@@ -646,14 +695,53 @@ def detect_textile_defect(image_bytes: bytes, production_params: Dict[str, Any])
         print_px = max(1, int(np.sum(roi["m_print"])))
         defect_area_pct = round(min(100.0, (float(np.sum(top_mask)) / float(print_px)) * 100.0), 2)
 
+        # Evaluate secondary co-occurring defects only when backed by strong non-overlapping evidence
+        top_dilated = cv2.dilate(
+            top_mask.astype(np.uint8) * 255,
+            cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)),
+        ) > 0
+        for sec_type, sec_score, sec_mask, sec_meta in candidates[1:]:
+            if sec_score < SECONDARY_DEFECT_MIN_SCORE or len(secondary_defects) >= 2:
+                continue
+            if {top_type, sec_type} == {"Cracking", "Pinholes"}:
+                sec_px = max(1, int(np.sum(sec_mask)))
+                overlap_ratio = float(np.sum(sec_mask & top_dilated)) / float(sec_px)
+                if overlap_ratio >= 0.35:
+                    continue
+                if sec_type == "Pinholes" and int(sec_meta.get("pinholeCount", 0)) < 12:
+                    continue
+                if sec_type == "Cracking" and int(sec_meta.get("crackComponents", 0)) < 3:
+                    continue
+            if sec_type == "Uneven Coverage" and top_type in ("Cracking", "Pinholes"):
+                if sec_score < 48.0 or float(sec_meta.get("intraInkDispersion", 0.0)) < 24.0:
+                    continue
+
+            sec_box, _ = _extract_contour_boxes(
+                sec_mask,
+                img_w=img_w,
+                img_h=img_h,
+                dilate_size=11 if sec_type in ("Cracking", "Pinholes") else 15,
+                max_boxes=1,
+                fallback_mask=roi["m_print"],
+            )
+            sec_area_pct = round(min(100.0, (float(np.sum(sec_mask)) / float(print_px)) * 100.0), 2)
+            secondary_defects.append({
+                "defectType": sec_type,
+                "score": round(sec_score, 1),
+                "severity": _score_to_severity(sec_score),
+                "areaPct": sec_area_pct,
+                "bbox": sec_box,
+            })
+
     edge_density_pct = round(float(np.mean(roi["grad_mag"] > 65.0) * 100.0), 2)
 
     return {
-        "defectDetected": not is_clean,
+        "defectDetected": defect_detected,
         "defectType": defect_type,
         "confidencePct": confidence,
         "severity": severity,
         "bbox": bbox,
+        "secondaryDefects": secondary_defects,
         "cvMetrics": {
             "crackScore": round(crack_score, 1),
             "bleedScore": round(bleed_score, 1),
@@ -667,6 +755,14 @@ def detect_textile_defect(image_bytes: bytes, production_params: Dict[str, Any])
             "defectAreaPct": defect_area_pct,
             "printSubstrateDeltaE": fade_meta["printSubstrateDeltaE"],
             "secondaryDefectBoxes": secondary_boxes,
+            "secondaryDefects": secondary_defects,
+            "fallbackUsed": False,
+            "scoreType": "non_ml_algorithmic_evidence_score",
+            "calibrationStatus": "uncalibrated_heuristic_thresholds",
+            "calibrationNote": "Algorithmic CV feature score (0-100) and signal margin; not a calibrated statistical probability.",
+            "signalMargin": signal_margin,
+            "severityThresholds": DEFECT_SEVERITY_THRESHOLDS,
+            "uncertainReason": uncertain_reason,
             "algorithmEvidence": {
                 **crack_meta,
                 **pinhole_meta,

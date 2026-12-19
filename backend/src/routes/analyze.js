@@ -132,7 +132,7 @@ router.post('/', upload.single('image'), async (req, res) => {
         JSON.stringify(investigation.rootCauseFactors),
         JSON.stringify(investigation.suggestedActions),
         investigation.primaryAction,
-        detection.defectDetected ? 'Open' : 'Resolved',
+        detection.defectType === 'Uncertain' ? 'Investigating' : detection.defectDetected ? 'Open' : 'Resolved',
         '',
         nowIso
       );
@@ -145,7 +145,14 @@ router.post('/', upload.single('image'), async (req, res) => {
       VALUES (?, ?, ?, ?)
     `);
 
-    if (detection.defectDetected) {
+    if (detection.defectType === 'Uncertain') {
+      insertActivity.run(
+        inspectionId,
+        'analysis',
+        `Inconclusive visual scan flagged for manual review (${params.batch_code})`,
+        nowIso
+      );
+    } else if (detection.defectDetected) {
       insertActivity.run(
         inspectionId,
         'analysis',
@@ -198,12 +205,16 @@ router.post('/', upload.single('image'), async (req, res) => {
         root_cause_factors: JSON.parse(savedRecord.root_cause_factors || '[]'),
         suggested_actions: JSON.parse(savedRecord.suggested_actions || '[]'),
         engine: detection.engine,
+        fallbackUsed: Boolean(detection.fallbackUsed),
+        fallbackReason: detection.fallbackReason || null,
+        secondaryDefects: detection.secondaryDefects || [],
         historical
       }
     });
   } catch (err) {
     console.error('Analyze error:', err);
-    res.status(500).json({ error: err.message || 'Analysis failed' });
+    const status = err.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500;
+    res.status(status).json({ error: err.message || 'Analysis failed' });
   }
 });
 

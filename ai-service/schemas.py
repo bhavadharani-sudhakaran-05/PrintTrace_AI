@@ -99,11 +99,32 @@ class FeedbackRequest(BaseModel):
 class HealthResponse(BaseModel):
     status: str
     service: str
+    cv_engine_ready: bool
+    ml_required: bool
+    analysis_mode: str
     mobilenetv3_model_available: bool
     model_path: str
     classification_status: str
     root_cause_engine: str
     historical_intelligence: str
+
+
+class BBoxSchema(BaseModel):
+    x: float
+    y: float
+    w: float
+    h: float
+
+
+class AnalyzeResponse(BaseModel):
+    defectDetected: bool
+    defectType: str
+    confidencePct: float
+    severity: str
+    bbox: BBoxSchema
+    cvMetrics: Dict[str, Any]
+    engine: str
+    imageMetadata: Dict[str, Any]
 
 
 class InvestigateResponse(BaseModel):

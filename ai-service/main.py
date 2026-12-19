@@ -11,6 +11,7 @@ from PIL import Image, UnidentifiedImageError
 from pydantic import ValidationError
 
 from case_lifecycle import HistoricalCaseRepository
+from detector import detect_textile_defect
 from history_matcher import (
     SimilarityThresholds,
     investigate_with_historical_reuse,
@@ -18,6 +19,7 @@ from history_matcher import (
 )
 from root_cause import investigate_root_causes
 from schemas import (
+    AnalyzeResponse,
     CreateHistoricalCaseRequest,
     FeedbackRequest,
     HealthResponse,
@@ -97,30 +99,28 @@ def _validate_uploaded_image(image_bytes: bytes) -> Dict[str, Any]:
 
 @app.get("/health", response_model=HealthResponse)
 def health() -> HealthResponse:
-    model_ready = MODEL_PATH.exists()
     return HealthResponse(
         status="ok",
         service="PrintTrace AI FastAPI Service",
-        mobilenetv3_model_available=model_ready,
+        cv_engine_ready=True,
+        ml_required=False,
+        analysis_mode="non_ml_opencv_numpy_v2",
+        mobilenetv3_model_available=MODEL_PATH.exists(),
         model_path=str(MODEL_PATH),
-        classification_status=(
-            "ready"
-            if model_ready
-            else "unavailable (trained MobileNetV3 model weights do not exist yet)"
-        ),
+        classification_status="ready (Non-ML OpenCV + NumPy visual inspection)",
         root_cause_engine="rule_based_textile_domain_v1",
         historical_intelligence="knn_sqlite_lifecycle_v1",
     )
 
 
-@app.post("/analyze")
+@app.post("/analyze", response_model=AnalyzeResponse)
 async def analyze_image(
     file: UploadFile = File(...),
     params: str = Form("{}"),
-):
+) -> AnalyzeResponse:
     """
-    Validates image & production parameters, then checks for trained MobileNetV3 weights.
-    Never fabricates ML predictions when trained weights do not exist.
+    Validates uploaded fabric photograph & production parameters, then executes
+    Non-ML OpenCV + NumPy visual defect inspection with contour localization.
     """
     image_bytes = await file.read()
     image_meta = _validate_uploaded_image(image_bytes)
@@ -130,31 +130,19 @@ async def analyze_image(
     except json.JSONDecodeError as exc:
         raise HTTPException(status_code=422, detail=f"Malformed JSON in 'params': {exc}") from exc
 
+    validated_params: Dict[str, Any] = {}
     if raw_params:
         try:
-            ProductionParameters.model_validate(raw_params)
+            validated_params = ProductionParameters.model_validate(raw_params).model_dump()
         except ValidationError as exc:
             raise HTTPException(status_code=422, detail=exc.errors()) from exc
 
-    if not MODEL_PATH.exists():
-        raise HTTPException(
-            status_code=503,
-            detail={
-                "error": "model_unavailable",
-                "message": (
-                    "Image defect classification is unavailable until a trained MobileNetV3 "
-                    "model exists. Provide genuine labelled textile-printing images and train "
-                    "train_mobilenetv3.py first."
-                ),
-                "model_expected_path": str(MODEL_PATH),
-                "image_validated": image_meta,
-            },
-        )
+    try:
+        result = detect_textile_defect(image_bytes, validated_params)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    raise HTTPException(
-        status_code=501,
-        detail="Trained model loading is scheduled once Phase 5 MobileNetV3 training completes.",
-    )
+    return AnalyzeResponse(**result, imageMetadata=image_meta)
 
 
 @app.post("/investigate", response_model=InvestigateResponse)

@@ -46,15 +46,17 @@ class TestFastAPIEndpoints(unittest.TestCase):
         app.state.db_path = self.prev_db_path
         shutil.rmtree(self.tmp_dir, ignore_errors=True)
 
-    def test_1_health_reports_untrained_model_honestly(self):
+    def test_1_health_reports_non_ml_opencv_engine(self):
         resp = self.client.get("/health")
         self.assertEqual(resp.status_code, 200)
         data = resp.json()
         self.assertEqual(data["status"], "ok")
-        self.assertFalse(data["mobilenetv3_model_available"])
-        self.assertIn("unavailable", data["classification_status"].lower())
+        self.assertTrue(data["cv_engine_ready"])
+        self.assertFalse(data["ml_required"])
+        self.assertEqual(data["analysis_mode"], "non_ml_opencv_numpy_v2")
+        self.assertIn("non-ml", data["classification_status"].lower())
 
-    def test_2_analyze_validates_images_and_refuses_fake_predictions(self):
+    def test_2_analyze_validates_images_and_runs_opencv_inspection(self):
         # Corrupted bytes -> 400
         bad_resp = self.client.post(
             "/analyze",
@@ -85,14 +87,20 @@ class TestFastAPIEndpoints(unittest.TestCase):
         )
         self.assertEqual(bad_params_resp.status_code, 422)
 
-        # Valid image + valid params when no trained weights exist -> 503 (never fake predictions)
-        untrained_resp = self.client.post(
+        # Valid image + valid params executes Non-ML OpenCV inspection -> 200
+        analyze_resp = self.client.post(
             "/analyze",
             files={"file": ("valid.png", _make_png_bytes(), "image/png")},
             data={"params": json.dumps({"ink_type": "Reactive Ink", "fabric_type": "Cotton", "temperature_c": 160})},
         )
-        self.assertEqual(untrained_resp.status_code, 503)
-        self.assertEqual(untrained_resp.json()["detail"]["error"], "model_unavailable")
+        self.assertEqual(analyze_resp.status_code, 200)
+        body = analyze_resp.json()
+        self.assertEqual(body["engine"], "python-fastapi-opencv")
+        self.assertIn("defectType", body)
+        self.assertIn("severity", body)
+        self.assertIn("bbox", body)
+        self.assertIn("crackScore", body["cvMetrics"])
+        self.assertEqual(body["imageMetadata"]["format"], "PNG")
 
     def test_3_investigate_valid_normal_and_invalid_parameters(self):
         # Defective cracking scenario

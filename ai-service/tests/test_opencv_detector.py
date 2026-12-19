@@ -196,6 +196,41 @@ class TestNonMLOpenCVDetector(unittest.TestCase):
             self.assertGreater(sec["bbox"]["w"], 0.0)
             self.assertGreaterEqual(sec["score"], 42.0)
 
+    def test_10_out_of_focus_blur_suppresses_bleeding_and_flags_uncertain(self):
+        img = _make_woven_base(480, 360, (235, 235, 238))
+        cv2.circle(img, (240, 180), 65, (40, 30, 210), -1)
+        blurred = cv2.GaussianBlur(img, (19, 19), sigmaX=5.0, sigmaY=5.0)
+
+        res = detect_textile_defect(_encode_png(blurred), {})
+        self.assertEqual(res["defectType"], "Uncertain")
+        self.assertFalse(res["defectDetected"])
+        self.assertLess(res["cvMetrics"]["algorithmEvidence"]["bleedFocusGate"], 0.6)
+
+    def test_11_coarse_knit_substrate_background_does_not_trigger_false_pinholes(self):
+        # Coarse textured cloth background + clean smooth solid print (no ink pinholes)
+        img = np.full((360, 480, 3), (82, 52, 42), dtype=np.uint8)
+        for y in range(10, 350, 14):
+            for x in range(10, 470, 14):
+                cv2.circle(img, (x, y), 2, (35, 20, 18), -1)
+        cv2.rectangle(img, (120, 80), (360, 280), (225, 232, 238), -1)
+
+        res = detect_textile_defect(_encode_png(img), {})
+        self.assertFalse(res["defectDetected"], f"Coarse knit substrate leaked into print prediction: {res}")
+        self.assertEqual(res["defectType"], "No Defect")
+        self.assertGreater(res["cvMetrics"]["algorithmEvidence"]["bgWeaveSpotDensity"], 1.0)
+
+    def test_12_split_asymmetric_background_returns_uncertain(self):
+        # Left bright backdrop vs right dark backdrop simulating bad non-garment framing
+        img = np.zeros((360, 480, 3), dtype=np.uint8)
+        img[:, :240] = (235, 235, 235)
+        img[:, 240:] = (35, 38, 52)
+        cv2.circle(img, (240, 180), 65, (60, 75, 200), -1)
+
+        res = detect_textile_defect(_encode_png(img), {})
+        self.assertEqual(res["defectType"], "Uncertain")
+        self.assertFalse(res["defectDetected"])
+        self.assertGreaterEqual(res["cvMetrics"]["qualityAudit"]["borderQuadAsymmetry"], 45.0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -136,24 +136,28 @@ def _prepare_image(image_bytes: bytes, target_long_side: int = 768) -> Dict[str,
     cutoff = float(np.percentile(b_grads, 70)) if b_grads.size else 15.0
     smooth_border = border_mask & (grad_mag_raw <= max(cutoff, 12.0))
 
-    # Measure border homogeneity (high spread implies mixed background, vignette, or non-garment scene)
-    b_l = l_raw[border_mask]
-    b_a = a_raw[border_mask]
-    b_b = b_raw[border_mask]
-    border_de_spread = math.sqrt(
-        float(np.percentile(b_l, 90) - np.percentile(b_l, 10)) ** 2
-        + 1.3 * float(np.percentile(b_a, 90) - np.percentile(b_a, 10)) ** 2
-        + 1.3 * float(np.percentile(b_b, 90) - np.percentile(b_b, 10)) ** 2
-    )
-
     l_plane = _fit_border_illumination(l_raw, smooth_border)
     clahe = cv2.createCLAHE(clipLimit=1.3, tileGridSize=(8, 8))
     l_clahe = clahe.apply(np.clip(l_plane, 0, 255).astype(np.uint8)).astype(np.float32)
     l_norm = np.clip(0.55 * l_plane + 0.45 * l_clahe, 0.0, 255.0)
 
-    # Focus sharpness & exposure audit
+    # Measure quadrant border asymmetry AFTER linear illumination tilt removal:
+    # smooth smartphone lighting tilts flatten cleanly, whereas split backgrounds/vignettes persist.
+    top_med = np.array([float(np.median(c[:bw, :])) for c in (l_plane, a_raw, b_raw)])
+    bot_med = np.array([float(np.median(c[-bw:, :])) for c in (l_plane, a_raw, b_raw)])
+    left_med = np.array([float(np.median(c[:, :bw])) for c in (l_plane, a_raw, b_raw)])
+    right_med = np.array([float(np.median(c[:, -bw:])) for c in (l_plane, a_raw, b_raw)])
+    border_quad_asymmetry = float(
+        max(
+            np.linalg.norm(left_med - right_med),
+            np.linalg.norm(top_med - bot_med),
+        )
+    )
+
+    # Edge-local focus sharpness & exposure audit (never drops to 0 on sparse crisp prints)
     lap_full = np.abs(cv2.Laplacian(l_raw, cv2.CV_32F, ksize=3))
-    focus_lap_p98 = float(np.percentile(lap_full, 98))
+    edge_px = grad_mag_raw > 10.0
+    focus_lap_edge75 = float(np.percentile(lap_full[edge_px], 75)) if int(np.sum(edge_px)) >= 20 else 45.0
     overexposed_pct = float(np.mean(l_raw >= 248.0) * 100.0)
     underexposed_pct = float(np.mean(l_raw <= 10.0) * 100.0)
 
@@ -170,8 +174,8 @@ def _prepare_image(image_bytes: bytes, target_long_side: int = 768) -> Dict[str,
         "l_norm": l_norm,
         "hsv": hsv,
         "smooth_border": smooth_border,
-        "border_de_spread": round(border_de_spread, 2),
-        "focus_lap_p98": round(focus_lap_p98, 2),
+        "border_de_spread": round(border_quad_asymmetry, 2),
+        "focus_lap_edge75": round(focus_lap_edge75, 2),
         "overexposed_pct": round(overexposed_pct, 2),
         "underexposed_pct": round(underexposed_pct, 2),
     }
@@ -481,8 +485,8 @@ def _inspect_bleeding(prep: Dict[str, Any], roi: Dict[str, Any]) -> Tuple[float,
     dye_chroma_gate = 1.0 if is_dark_ink_on_light else max(0.05, min(1.20, (print_chroma_p75 - 9.0) / 18.0))
 
     # Gate out globally blurred/out-of-focus photos so bokeh/motion blur does not mimic dye migration
-    focus_lap_p98 = prep["focus_lap_p98"]
-    blur_gate = max(0.25, min(1.0, (focus_lap_p98 - 10.0) / 18.0))
+    focus_lap_edge75 = prep["focus_lap_edge75"]
+    blur_gate = max(0.25, min(1.0, (focus_lap_edge75 - 12.0) / 24.0))
 
     bleed_mask = m_margin & (chroma_dev >= chroma_thresh) & (lap_chroma < 32.0)
     if is_dark_ink_on_light and float(np.mean(bleed_mask)) < 0.05:
@@ -690,8 +694,8 @@ def detect_textile_defect(image_bytes: bytes, production_params: Dict[str, Any])
 
     max_de_p95 = float(np.percentile(roi["delta_e"], 95))
     insufficient_print = roi["printed_area_pct"] < 2.0 and max_de_p95 < 16.0
-    severe_background_mix = prep["border_de_spread"] >= 75.0
-    severe_blur_frame = prep["focus_lap_p98"] < 12.0 and top_score < 60.0
+    severe_background_mix = prep["border_de_spread"] >= 45.0
+    severe_blur_frame = prep["focus_lap_edge75"] < 18.0 and top_score < 60.0
     severe_exposure = (prep["overexposed_pct"] >= 35.0 or prep["underexposed_pct"] >= 55.0) and top_score < 65.0
     borderline_zone = (
         DEFECT_SEVERITY_THRESHOLDS["uncertain_low"] <= top_score < DEFECT_SEVERITY_THRESHOLDS["uncertain_high"]
@@ -724,9 +728,9 @@ def detect_textile_defect(image_bytes: bytes, production_params: Dict[str, Any])
         defect_area_pct = 0.0
         reasons: List[str] = []
         if severe_background_mix:
-            reasons.append(f"heterogeneous outer border spread (DeltaE={prep['border_de_spread']}) indicating non-garment background or mixed scene")
+            reasons.append(f"asymmetric outer border illumination/color (DeltaE={prep['border_de_spread']}) indicating non-garment background or vignette")
         if severe_blur_frame:
-            reasons.append(f"low image focus sharpness (Laplacian P98={prep['focus_lap_p98']})")
+            reasons.append(f"low edge focus sharpness (Edge Laplacian P75={prep['focus_lap_edge75']})")
         if severe_exposure:
             reasons.append(f"extreme exposure clipping (over={prep['overexposed_pct']}%, under={prep['underexposed_pct']}%)")
         uncertain_reason = "Unreliable capture framing or lighting: " + "; ".join(reasons) + ". Retake a focused close-up framed on unprinted garment cloth."
@@ -838,8 +842,8 @@ def detect_textile_defect(image_bytes: bytes, production_params: Dict[str, Any])
             "severityThresholds": DEFECT_SEVERITY_THRESHOLDS,
             "uncertainReason": uncertain_reason,
             "qualityAudit": {
-                "borderDeSpread": prep["border_de_spread"],
-                "focusLapP98": prep["focus_lap_p98"],
+                "borderQuadAsymmetry": prep["border_de_spread"],
+                "focusLapEdge75": prep["focus_lap_edge75"],
                 "overexposedPct": prep["overexposed_pct"],
                 "underexposedPct": prep["underexposed_pct"],
             },
